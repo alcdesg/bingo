@@ -124,6 +124,7 @@ mapeia o código para mensagem em português. Códigos: `not_authenticated`,
 | `resume_game(p_room_id)` | host, `paused` | se a etapa atual estiver concluída, ativa a próxima e a avalia imediatamente; `running` |
 | `finish_game(p_room_id)` | host, não `finished` | `finished` |
 | `get_room_state(p_room_id)` | membro (host, jogador ou TV) | snapshot `RoomSnapshot` (abaixo) |
+| `rotate_viewer_key(p_room_id)` | host | `{room_id, viewer_key}` — nova chave da TV (só o hash fica no banco; permite ao organizador gerar o link da TV em qualquer aparelho) |
 | `my_rooms()` | qualquer autenticado | `[{room_id, code, name, status, role, created_at}]` |
 
 `p_config` (`RoomConfig`):

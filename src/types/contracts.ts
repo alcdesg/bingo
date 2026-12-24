@@ -96,6 +96,19 @@ export interface DrawResult {
   room_status: RoomStatus
 }
 
+export interface RotateViewerKeyResult {
+  room_id: string
+  viewer_key: string
+}
+
+/** Return of update_room_config, start_game, pause_game, finish_game (resume_game adds new_winners). */
+export interface RoomMutationResult {
+  room_id: string
+  status: RoomStatus
+  version: number
+  new_winners?: number
+}
+
 export interface MyRoom {
   room_id: string
   code: string
