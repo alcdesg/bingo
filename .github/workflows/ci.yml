@@ -1,0 +1,135 @@
+name: CI
+
+# Runs on every push / pull request, and is reused by deploy.yml
+# (workflow_call) as the mandatory gate before anything is published.
+on:
+  push:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run per workflow+ref. Older runs are cancelled, except on main, where
+  # every commit is fully validated (deploy.yml depends on it).
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  DO_NOT_TRACK: '1'
+
+jobs:
+  quality:
+    name: Typecheck, lint, unit tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+        env:
+          # Dummy public values: the build only embeds them; nothing is called.
+          VITE_SUPABASE_URL: http://127.0.0.1:54321
+          VITE_SUPABASE_ANON_KEY: ci-dummy-anon-key
+
+  integration:
+    name: Integration + E2E (local Supabase)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Start local Supabase (applies supabase/migrations)
+        # Same command as `npm run db:start`: heavy services excluded.
+        run: npx supabase start -x studio,imgproxy,storage-api,edge-runtime,logflare,vector,supavisor,mailpit,postgres-meta
+
+      - name: Export local Supabase URL and keys
+        shell: bash
+        run: |
+          set -euo pipefail
+          status_file="$RUNNER_TEMP/supabase-status.env"
+          npx supabase status -o env > "$status_file"
+          # Lines look like NAME="value"; read one variable without sourcing the file.
+          get() { sed -n -E "s/^$1=\"?([^\"]*)\"?\$/\1/p" "$status_file" | head -n1; }
+
+          api_url="$(get API_URL)"
+          # Newer CLIs print PUBLISHABLE_KEY/SECRET_KEY next to (or instead of)
+          # the legacy ANON_KEY/SERVICE_ROLE_KEY. Accept either.
+          anon_key="$(get ANON_KEY)";          [ -n "$anon_key" ]    || anon_key="$(get PUBLISHABLE_KEY)"
+          service_key="$(get SERVICE_ROLE_KEY)"; [ -n "$service_key" ] || service_key="$(get SECRET_KEY)"
+          db_url="$(get DB_URL)";              [ -n "$db_url" ]      || db_url="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+
+          for name in api_url anon_key service_key; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Could not read ${name} from 'supabase status -o env'"
+              exit 1
+            fi
+          done
+          # Local demo keys are public defaults, but keep them out of logs anyway.
+          echo "::add-mask::$anon_key"
+          echo "::add-mask::$service_key"
+
+          {
+            echo "SUPABASE_URL=$api_url"
+            echo "SUPABASE_ANON_KEY=$anon_key"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$service_key"
+            echo "VITE_SUPABASE_URL=$api_url"
+            echo "VITE_SUPABASE_ANON_KEY=$anon_key"
+            echo "ENGINE_PG_URL=$db_url"
+          } >> "$GITHUB_ENV"
+          rm -f "$status_file"
+          echo "Local Supabase API at $api_url"
+
+      - name: Integration tests (RPC, RLS, concurrency)
+        run: npm run test:integration
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: End-to-end tests
+        run: npm run test:e2e
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Supabase logs on failure
+        if: failure()
+        shell: bash
+        run: |
+          for c in $(docker ps -a --format '{{.Names}}' | grep supabase_ || true); do
+            echo "=== $c"
+            docker logs --tail 80 "$c" 2>&1 || true
+          done

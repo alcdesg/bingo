@@ -1,0 +1,184 @@
+name: Deploy
+
+# Publishes the app to GitHub Pages. Nothing is published unless the full CI
+# (typecheck, lint, unit, integration, e2e, build) passes for the same commit.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  DO_NOT_TRACK: '1'
+
+jobs:
+  ci:
+    name: CI gate
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  migrate:
+    name: Apply database migrations (Supabase)
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+    steps:
+      - name: Check Supabase deploy credentials
+        id: creds
+        shell: bash
+        run: |
+          missing=()
+          [ -n "$SUPABASE_ACCESS_TOKEN" ] || missing+=("secret SUPABASE_ACCESS_TOKEN")
+          [ -n "$SUPABASE_DB_PASSWORD" ]  || missing+=("secret SUPABASE_DB_PASSWORD")
+          [ -n "$SUPABASE_PROJECT_REF" ]  || missing+=("variable SUPABASE_PROJECT_REF")
+          if [ ${#missing[@]} -eq 0 ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Migrations skipped::Not configured: ${missing[*]}. Apply supabase/migrations manually (see docs/deploy.md, section 8)."
+          fi
+
+      - if: steps.creds.outputs.configured == 'true'
+        uses: actions/checkout@v7
+
+      - if: steps.creds.outputs.configured == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - if: steps.creds.outputs.configured == 'true'
+        run: npm ci
+
+      - name: Link Supabase project
+        if: steps.creds.outputs.configured == 'true'
+        run: npx supabase link --project-ref "$SUPABASE_PROJECT_REF" --yes
+
+      - name: Push migrations
+        if: steps.creds.outputs.configured == 'true'
+        # --remote: this CLI targets the local stack by default.
+        # --yes: non-interactive confirmation. Already-applied migrations are skipped.
+        run: npx supabase db push --remote --include-all --password "$SUPABASE_DB_PASSWORD" --yes
+
+  build:
+    name: Build site
+    needs: [ci, migrate]
+    if: >-
+      always() &&
+      needs.ci.result == 'success' &&
+      (needs.migrate.result == 'success' || needs.migrate.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Public values (the publishable/anon key is meant to ship in the
+      # browser; access is enforced by RLS). Stored as repository VARIABLES.
+      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+    steps:
+      - name: Check production configuration
+        shell: bash
+        run: |
+          ok=true
+          if [ -z "$VITE_SUPABASE_URL" ]; then
+            echo "::error title=Missing variable::Repository variable VITE_SUPABASE_URL is not set (Settings > Secrets and variables > Actions > Variables). See docs/deploy.md."
+            ok=false
+          fi
+          if [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
+            echo "::error title=Missing variable::Repository variable VITE_SUPABASE_ANON_KEY is not set (Settings > Secrets and variables > Actions > Variables). See docs/deploy.md."
+            ok=false
+          fi
+          case "$VITE_SUPABASE_ANON_KEY" in
+            sb_secret_*)
+              echo "::error title=Wrong key::VITE_SUPABASE_ANON_KEY holds a SECRET key. Use the publishable/anon key; rotate the secret key now."
+              ok=false ;;
+          esac
+          [ "$ok" = true ]
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
+
+  smoke:
+    name: Smoke test published site
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PAGE_URL: ${{ needs.deploy.outputs.page_url }}
+      APP_TITLE: Bingo de Natal
+    steps:
+      - name: Check page and main JS asset
+        shell: bash
+        run: |
+          set -uo pipefail
+          url="${PAGE_URL%/}/"
+          origin="$(printf '%s' "$url" | sed -E 's#^(https?://[^/]+).*#\1#')"
+          html="$RUNNER_TEMP/index.html"
+          for attempt in $(seq 1 20); do
+            code="$(curl -sS -L -o "$html" -w '%{http_code}' -H 'Cache-Control: no-cache' "$url?smoke=$GITHUB_RUN_ID-$attempt" || echo 000)"
+            if [ "$code" = "200" ] && grep -q "$APP_TITLE" "$html"; then
+              src="$(grep -oE '<script[^>]+src="[^"]+\.js"' "$html" | head -n1 | sed -E 's/.*src="([^"]+)".*/\1/')"
+              if [ -z "$src" ]; then
+                echo "Attempt $attempt: no JS asset referenced in index.html"
+              else
+                case "$src" in
+                  http*) asset="$src" ;;
+                  /*)    asset="$origin$src" ;;
+                  *)     asset="$url$src" ;;
+                esac
+                acode="$(curl -sS -L -o /dev/null -w '%{http_code}' "$asset" || echo 000)"
+                if [ "$acode" = "200" ]; then
+                  echo "OK: $url (HTTP 200, title found) and $asset (HTTP 200)"
+                  exit 0
+                fi
+                echo "Attempt $attempt: asset $asset returned HTTP $acode"
+              fi
+            else
+              echo "Attempt $attempt: HTTP $code or title \"$APP_TITLE\" not found"
+            fi
+            sleep 15
+          done
+          echo "::error title=Smoke test failed::$url did not serve the app (title \"$APP_TITLE\" + JS asset) after 20 attempts"
+          exit 1
