@@ -9,7 +9,7 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   base: process.env.VITE_BASE_PATH ?? '/bingo/',
   plugins: [react(), tailwindcss()],
-  resolve: { alias: { '@': path.resolve(__dirname, 'src') } },
+  resolve: { alias: { '@': path.resolve(import.meta.dirname, 'src') } },
   test: {
     globals: true,
     projects: [

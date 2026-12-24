@@ -138,6 +138,31 @@ npx supabase db push --remote --include-all     # pede a senha do banco
 banco **local**. Migrações já aplicadas são ignoradas, então pode repetir o
 comando sem medo.
 
+### 8.1 Como a produção atual foi migrada (24/12/2026)
+
+O projeto de produção (`lbaotlkcmjnqunstxbvr`, região us-west-2) recebeu as
+migrações pelo **conector Supabase do Claude** (`apply_migration`), não pelo
+`supabase db push`. Por isso os segredos `SUPABASE_ACCESS_TOKEN` e
+`SUPABASE_DB_PASSWORD` **não** estão configurados e o job `migrate` do workflow
+é pulado (com aviso).
+
+Integridade verificada: checksums de todas as 49 funções, colunas, constraints,
+políticas RLS, grants e publicação Realtime são **idênticos** entre produção e o
+banco local onde a suíte de testes passou.
+
+O histórico remoto registrou as versões com o horário da aplicação
+(`20261224224054_…` etc.), diferentes dos nomes dos arquivos. Antes de passar a
+usar `supabase db push` (ou de cadastrar os segredos acima), alinhe o histórico:
+
+```bash
+npx supabase link --project-ref lbaotlkcmjnqunstxbvr
+npx supabase migration list            # compare local × remoto
+npx supabase migration repair --status reverted 20261224224054 20261224224529 20261224225144 <demais versões remotas>
+npx supabase migration repair --status applied 20261224000100 20261224000200 20261224000300 20261224000400 20261224000500
+```
+
+Novas mudanças de banco devem vir sempre como **novos** arquivos de migração.
+
 ## 9. Configurar a URL do site no Supabase
 
 1. **Authentication → URL Configuration**.
