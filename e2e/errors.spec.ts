@@ -124,10 +124,10 @@ test.describe('error messages in Portuguese @mobile', () => {
   })
 })
 
-// BUG (low, UX): remove_player bumps rooms.version, but the removed player is no
+// Regression (fixed: lobby poll 5 s): remove_player bumps rooms.version, but the removed player is no
 // longer a member, so RLS filters the realtime doorbell out; the "Você saiu da
 // sala" screen only appears at the next 20 s poll (measured ~18.5 s).
-test('BUG: a removed player is told in real time (≤ 8 s), not only at the 20 s poll', async ({ page }) => {
+test('regression: a removed player is told in real time (≤ 8 s), not only at the 20 s poll', async ({ page }) => {
   const owner = await apiUser()
   const rm = await createRoomApi(owner, 'Remoção rápida', roomCfg())
   await joinUI(page, url(`/sala/${rm.code}`), 'Tati')

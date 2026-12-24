@@ -445,7 +445,7 @@ describe('security: no secret ever leaves the server', () => {
 })
 
 describe('security: anti-abuse limits (limit_reached)', () => {
-  it('BUG: config larger than 32 KB must be refused with limit_reached (docs §4), not invalid_config; just under the limit is accepted', async () => {
+  it('regression: config larger than 32 KB must be refused with limit_reached (docs §4), not invalid_config; just under the limit is accepted', async () => {
     const u = await signIn()
     const pad = (bytes: number) => ({ ...config(), padding: 'x'.repeat(bytes) })
     const size = (c: unknown) => Buffer.byteLength(JSON.stringify(c))
@@ -633,9 +633,9 @@ describe('security: input validation', () => {
     expect(st.stages[0].pattern_name).toBe('Linha')
   })
 
-  // BUG (low): clean_text deletes \n / \t instead of turning them into a space,
+  // Regression (fixed): clean_text used to delete \n / \t instead of turning them into a space,
   // so "Ana\nMaria" is stored as "AnaMaria" (pasted multi-line names get glued).
-  it('BUG: newline / tab in a name collapse to a single space ("Ana\\nMaria\\tSilva" → "Ana Maria Silva")', async () => {
+  it('regression: newline / tab in a name collapse to a single space ("Ana\\nMaria\\tSilva" → "Ana Maria Silva")', async () => {
     const host = await signIn()
     const rm = await createRoom(host, config())
     const u = await signIn()
