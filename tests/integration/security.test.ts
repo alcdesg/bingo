@@ -383,9 +383,25 @@ describe('security: no secret ever leaves the server', () => {
     const subs = await Promise.all([subscribeRoom(host, rm.room_id), subscribeRoom(p, rm.room_id), subscribeRoom(tv, rm.room_id)])
     expect(subs.map((s) => s.status)).toEqual(['SUBSCRIBED', 'SUBSCRIBED', 'SUBSCRIBED'])
     await rpc(host, 'start_game', { p_room_id: rm.room_id })
+    // Cold-start tolerance (CI run 51675352871): SUBSCRIBED can precede the
+    // postgres_changes binding. Toggle pause/resume (bounded, 30 s) until EVERY
+    // member has received at least one doorbell; startup latency is not loss.
+    let paused = false
+    const warmEnd = Date.now() + 30_000
+    while (!subs.every((s) => s.events.length > 0) && Date.now() < warmEnd) {
+      await rpc(host, paused ? 'resume_game' : 'pause_game', { p_room_id: rm.room_id })
+      paused = !paused
+      await waitFor(() => subs.every((s) => s.events.length > 0), 1500)
+    }
+    if (paused) await rpc(host, 'resume_game', { p_room_id: rm.room_id })
+    expect(subs.map((s) => s.events.length > 0), `members got no realtime event within 30 s: ${subs.map((s) => s.events.length)}`).toEqual([true, true, true])
     for (let i = 0; i < 10; i++) await draw(host, rm.room_id, i)
     await rpc(host, 'pause_game', { p_room_id: rm.room_id })
-    await waitFor(() => subs.every((s) => s.events.some((e) => e.status === 'paused')), 15000)
+    // every member must receive the draws and the final pause (the payloads under audit below)
+    expect(
+      await waitFor(() => subs.every((s) => s.events.some((e) => e.status === 'paused' && e.last_draw_seq === 10)), 15000),
+      `final pause not delivered: ${subs.map((s) => s.events.length)}`,
+    ).toBe(true)
 
     const payloads: { who: string; body: unknown }[] = []
     for (const [who, u] of [
@@ -426,6 +442,58 @@ describe('security: no secret ever leaves the server', () => {
     expect(audit.includes(rm.host_key)).toBe(false)
     expect(audit.includes(rm.viewer_key)).toBe(false)
   })
+})
+
+describe('security: anti-abuse limits (limit_reached)', () => {
+  it('BUG: config larger than 32 KB must be refused with limit_reached (docs §4), not invalid_config; just under the limit is accepted', async () => {
+    const u = await signIn()
+    const pad = (bytes: number) => ({ ...config(), padding: 'x'.repeat(bytes) })
+    const size = (c: unknown) => Buffer.byteLength(JSON.stringify(c))
+    const small = pad(30_000)
+    expect(size(small)).toBeLessThan(32_768)
+    await rpc(u, 'create_room', { p_name: 'Quase no limite', p_config: small })
+    const big = pad(40_000)
+    expect(size(big)).toBeGreaterThan(32_768)
+    // docs/architecture.md §4: "limit_reached (… configuração ≤ 32 KB)"
+    expect(await errCode(u, 'create_room', { p_name: 'Grande demais', p_config: big })).toBe('limit_reached')
+    const host = await signIn()
+    const rm = await createRoom(host, config())
+    expect(await errCode(host, 'update_room_config', { p_room_id: rm.room_id, p_config: big })).toBe('limit_reached')
+  })
+
+  it('a session can create at most 30 rooms in 24 h; other sessions are not affected', async () => {
+    const u = await signIn()
+    const before = await q<{ n: number }>(
+      `select count(*)::int n from public.rooms where created_by = $1 and created_at > now() - interval '24 hours'`,
+      [u.uid],
+    )
+    expect(before[0].n).toBe(0)
+    for (let i = 0; i < 30; i++) await rpc(u, 'create_room', { p_name: `Sala ${i + 1}`, p_config: config() })
+    expect(await errCode(u, 'create_room', { p_name: 'Sala 31', p_config: config() })).toBe('limit_reached')
+    const n = await q<{ n: number }>('select count(*)::int n from public.rooms where created_by = $1', [u.uid])
+    expect(n[0].n).toBe(30)
+    const other = await signIn()
+    await rpc(other, 'create_room', { p_name: 'Outra sessão', p_config: config() })
+  })
+
+  it('a room accepts at most 300 players (the 301st gets limit_reached; re-entry still works)', async () => {
+    const host = await signIn()
+    const rm = await createRoom(host, config())
+    const t0 = Date.now()
+    const joined: User[] = []
+    for (let batch = 0; batch < 6; batch++) {
+      const us = await signInMany(50)
+      await joinAll(rm.code, us, `P${batch}`)
+      joined.push(...us)
+    }
+    console.info(`[metrics] 300 sign-ins + joins: ${Date.now() - t0} ms`)
+    const count = await q<{ n: number }>('select count(*)::int n from public.players where room_id = $1', [rm.room_id])
+    expect(count[0].n).toBe(300)
+    const extra = await signIn()
+    expect(await errCode(extra, 'join_room', { p_code: rm.code, p_name: 'Trezentos e um' })).toBe('limit_reached')
+    // an existing player re-entering is not blocked by the limit
+    expect(await errCode(joined[0], 'join_room', { p_code: rm.code, p_name: 'De novo' })).toBe('OK')
+  }, 120_000)
 })
 
 describe('security: input validation', () => {
@@ -522,13 +590,12 @@ describe('security: input validation', () => {
     expect(lk.room_id).toBe(r.room_id)
   })
 
-  // BUG (low): btrim() only strips ASCII spaces, so a name made only of
-  // NBSP / zero-width / ideographic spaces passes "1..30 after trimming" and
-  // shows up as a blank player (or room) name in the lobby and winner lists.
-  it('BUG: visually blank names (only NBSP / zero-width / ideographic spaces) must be rejected with invalid_name', async () => {
+  // Regression (found in phase A): names made only of NBSP / zero-width /
+  // ideographic spaces used to pass "1..30 after trimming". Fixed by private.clean_text.
+  it('visually blank names (only NBSP / zero-width / ideographic spaces) are rejected with invalid_name', async () => {
     const host = await signIn()
     const rm = await createRoom(host, config())
-    const blanks = ['\u00A0', ' \u00A0 ', '\u200B', '\u3000', '\u2007\u202F', '\uFEFF']
+    const blanks = ['\u00A0', ' \u00A0 ', '\u200B', '\u3000', '\u2007\u202F', '\uFEFF', '\u202E', '\n\t']
     const got: Record<string, string> = {}
     for (const name of blanks) {
       const u = await signIn()
@@ -536,6 +603,46 @@ describe('security: input validation', () => {
       got[`room ${JSON.stringify(name)}`] = await errCode(u, 'create_room', { p_name: name, p_config: config() })
     }
     expect(got).toEqual(Object.fromEntries(Object.keys(got).map((k) => [k, 'invalid_name'])))
+  })
+
+  it('clean_text: strips bidi overrides (U+202E) and zero-width chars, normalizes Unicode spaces, drops control chars', async () => {
+    const host = await signIn()
+    const cases: [string, string][] = [
+      ['\u202Eevil\u202C name', 'evil name'],
+      ['Ana\u200B\u200DMaria', 'AnaMaria'],
+      ['Vó\u00A0\u00A0Maria', 'Vó Maria'],
+      ['Tio\u3000\u2007Beto', 'Tio Beto'],
+      ['  Juju   Silva  ', 'Juju Silva'],
+      ['\uFEFFBOM', 'BOM'],
+    ]
+    const rm = await createRoom(host, config())
+    for (const [raw, clean] of cases) {
+      const u = await signIn()
+      const j = await rpc<{ player_id: string }>(u, 'join_room', { p_code: rm.code, p_name: raw })
+      const row = await q<{ name: string }>('select name from public.players where id = $1', [j.player_id])
+      expect(row[0].name, JSON.stringify(raw)).toBe(clean)
+    }
+    // room names and prizes go through the same cleaning
+    const r = await rpc<{ room_id: string }>(host, 'create_room', {
+      p_name: '\u202ENatal\u00A0da\u200B Família',
+      p_config: config({ stages: [stage({ prize: '\u202EPanetone\u00A0grande', pattern_name: 'Linha\u200B' })] }),
+    })
+    const st = await state(host, r.room_id)
+    expect(st.room.name).toBe('Natal da Família')
+    expect(st.stages[0].prize).toBe('Panetone grande')
+    expect(st.stages[0].pattern_name).toBe('Linha')
+  })
+
+  // BUG (low): clean_text deletes \n / \t instead of turning them into a space,
+  // so "Ana\nMaria" is stored as "AnaMaria" (pasted multi-line names get glued).
+  it('BUG: newline / tab in a name collapse to a single space ("Ana\\nMaria\\tSilva" → "Ana Maria Silva")', async () => {
+    const host = await signIn()
+    const rm = await createRoom(host, config())
+    const u = await signIn()
+    const j = await rpc<{ player_id: string }>(u, 'join_room', { p_code: rm.code, p_name: 'Ana\nMaria\tSilva' })
+    const row = await q<{ name: string }>('select name from public.players where id = $1', [j.player_id])
+    expect([...row[0].name].filter((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127)).toEqual([])
+    expect(row[0].name).toBe('Ana Maria Silva')
   })
 
   it('update_room_config: validates, host-only, lobby-only; resizes everyone’s cards', async () => {

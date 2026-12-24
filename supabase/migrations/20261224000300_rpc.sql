@@ -217,8 +217,9 @@ as $$
   select btrim(regexp_replace(
            regexp_replace(
              regexp_replace(coalesce(p_text, ''),
-               '[\u0001-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]', '', 'g'),
-             '[\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]', ' ', 'g'),
+               '[\u0001-\u0008\u000E-\u001F\u007F-\u0084\u0086-\u009F\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]', '', 'g'),
+             -- quebras de linha/tab e espaços Unicode viram espaço comum
+             '[\u0009-\u000D\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]', ' ', 'g'),
            ' {2,}', ' ', 'g'));
 $$;
 
@@ -268,8 +269,8 @@ declare
   v_count integer;
 begin
   -- Configuração legítima tem poucos KB; recusa cargas grandes.
-  if p_config is null or octet_length(p_config::text) > 32768 then
-    raise exception using errcode = 'P0001', message = 'invalid_config';
+  if octet_length(p_config::text) > 32768 then
+    raise exception using errcode = 'P0001', message = 'limit_reached';
   end if;
   if p_config is null or jsonb_typeof(p_config) <> 'object' then
     raise exception using errcode = 'P0001', message = 'invalid_config';

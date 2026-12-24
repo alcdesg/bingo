@@ -28,6 +28,8 @@ export default defineConfig({
           name: 'integration',
           include: ['tests/integration/**/*.test.ts'],
           environment: 'node',
+          // Realtime cold-start warm-up (fails fast if Realtime never delivers).
+          globalSetup: ['tests/integration/global-setup.ts'],
           testTimeout: 60000,
           hookTimeout: 120000,
           fileParallelism: false,

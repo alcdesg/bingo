@@ -3,7 +3,12 @@
  *
  * Builds the app and serves it with `vite preview` on :4173 under the GitHub
  * Pages base path (/bingo/). The app talks to the local Supabase stack unless
- * VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY say otherwise.
+ * VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY say otherwise. Specs also use the
+ * stack directly (supabase-js for a second device, pg for audit queries).
+ *
+ * Projects:
+ *  - chromium: every spec (players inside the specs use Pixel 7 contexts);
+ *  - mobile (Pixel 7): only the specs tagged @mobile (player-facing screens).
  */
 import { defineConfig, devices } from '@playwright/test'
 
@@ -17,10 +22,14 @@ export default defineConfig({
   fullyParallel: false,
   retries: process.env.CI ? 1 : 0,
   forbidOnly: !!process.env.CI,
+  timeout: 120_000,
+  expect: { timeout: 10_000 },
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: 'http://127.0.0.1:4173/bingo/',
     trace: 'off',
+    locale: 'pt-BR',
+    timezoneId: 'America/Sao_Paulo',
   },
   webServer: {
     command: 'npm run build && npx vite preview --port 4173 --strictPort',
@@ -34,6 +43,6 @@ export default defineConfig({
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
-    { name: 'mobile', use: { ...devices['Pixel 7'] } },
+    { name: 'mobile', use: { ...devices['Pixel 7'] }, grep: /@mobile/ },
   ],
 })

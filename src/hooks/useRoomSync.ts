@@ -22,6 +22,12 @@ import {
 import { useOnline } from './useOnline'
 
 export const POLL_INTERVAL_MS = 20_000
+/**
+ * In the lobby the safety poll runs faster: removing a player is only possible
+ * there, and RLS (correctly) stops the realtime doorbell from reaching the
+ * player who was just removed, so the poll is how they learn about it.
+ */
+export const LOBBY_POLL_INTERVAL_MS = 5_000
 
 /** Erros que encerram a tela (não adianta tentar de novo sozinho). */
 const FATAL_CODES = new Set(['not_member', 'player_removed', 'room_not_found', 'not_authenticated'])
@@ -136,8 +142,11 @@ export function useRoomSync(roomId: string | null, opts: UseRoomSyncOptions = {}
     versionRef.current = null
     if (!roomId) return
 
+    let lobby = false
+    let lastPoll = Date.now()
     const fetcher = createCoalescedFetcher(() => fetchRef.current(roomId), {
       onResult: (snapshot) => {
+        lobby = snapshot.room.status === 'lobby'
         if (versionRef.current === null || snapshot.version > versionRef.current) versionRef.current = snapshot.version
         dispatch({ type: 'snapshot', roomId, snapshot })
       },
@@ -163,7 +172,13 @@ export function useRoomSync(roomId: string | null, opts: UseRoomSyncOptions = {}
       dispatch({ type: 'channel', roomId, status: 'SUBSCRIBED' })
     }
 
-    const poll = setInterval(() => void fetcher.request(), POLL_INTERVAL_MS)
+    const poll = setInterval(() => {
+      const now = Date.now()
+      if (now - lastPoll >= (lobby ? LOBBY_POLL_INTERVAL_MS : POLL_INTERVAL_MS)) {
+        lastPoll = now
+        void fetcher.request()
+      }
+    }, LOBBY_POLL_INTERVAL_MS)
     const onOnline = () => void fetcher.request()
     const onVisible = () => {
       if (document.visibilityState === 'visible') void fetcher.request()

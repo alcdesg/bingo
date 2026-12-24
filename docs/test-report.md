@@ -1,10 +1,13 @@
 # Relatório de testes — Bingo de Natal
 
 Documento mantido pelo **Agente 05 (QA / Testes e Confiabilidade)**.
-Fase A: backend, motor, concorrência, segurança e Realtime, sempre contra a
-pilha **real** do Supabase local (Postgres + PostgREST + Auth + Realtime).
-A fase B (E2E no navegador, Playwright) virá quando o frontend estiver pronto;
-por enquanto existe só `playwright.config.ts` e `e2e/.gitkeep`.
+
+- **Fase A**: backend, motor, concorrência, segurança e Realtime, sempre contra a
+  pilha **real** do Supabase local (Postgres + PostgREST + Auth + Realtime).
+- **Fase B**: E2E no navegador (Playwright + Chromium), app de produção
+  (`vite build` + `vite preview`, base `/bingo/`) contra a mesma pilha; revisão
+  das mudanças do Tech Lead (`private.clean_text`, `limit_reached`, fim automático
+  após 75 bolas) e aquecimento do Realtime para o CI.
 
 Todos os números abaixo foram medidos em **24/12/2026 (UTC)**, na pilha local
 (`http://127.0.0.1:54321`, banco `127.0.0.1:54322`). Nada foi estimado.
@@ -13,13 +16,15 @@ Todos os números abaixo foram medidos em **24/12/2026 (UTC)**, na pilha local
 
 ```bash
 npm run db:start                 # pilha local (aplica supabase/migrations)
-npm run test:integration         # = vitest run --project integration
+npm run test:integration         # = vitest run --project integration (globalSetup aquece o Realtime)
+npm run test:e2e                 # = playwright test (build + preview em :4173 automático)
 npx vitest run --project unit src/engine   # motor (inclui paridade SQL se houver PG em :5432)
 ```
 
 Variáveis (todas opcionais; o padrão é a pilha local):
 `SUPABASE_URL`/`VITE_SUPABASE_URL`, `SUPABASE_ANON_KEY`/`VITE_SUPABASE_ANON_KEY`,
-`SUPABASE_DB_URL` (ou `ENGINE_PG_URL`, que o CI define) para as consultas de auditoria.
+`SUPABASE_DB_URL` (ou `ENGINE_PG_URL`, que o CI define) para as consultas de auditoria,
+`REALTIME_WARMUP_MS` (padrão 90000) para o aquecimento do Realtime.
 
 Princípios:
 
@@ -39,12 +44,19 @@ Princípios:
 | `tests/integration/helpers.ts` | — | fábrica de clientes (`persistSession:false`, `cache:'no-store'`), login anônimo, `rpc` que lança `RpcError` com o código, construtores de configuração, `pg.Pool` para auditoria, limpeza de canais/sockets; verificadores de ganhadores (SQL, TS a partir do snapshot e **simulação independente das regras**) |
 | `tests/integration/multiplayer.test.ts` | 8 | 40 jogadores, cartelas, partida completa de 75 bolas vista por todos, regras das etapas |
 | `tests/integration/concurrency.test.ts` | 11 | sorteios simultâneos, requisições duplicadas, organizador em 2 aparelhos, pausa × sorteio, entradas × início, remoção × entrada, sorteio sem privilégio, 5 salas em paralelo |
-| `tests/integration/security.test.ts` | 16 | anon, RLS por papel e tabela, escrita direta, auditoria do catálogo de privilégios, schemas internos, chaves, jogador removido, vazamento de segredos, validação de entrada |
+| `tests/integration/global-setup.ts` | — | `globalSetup` do projeto integration: cria sala, assina o canal privado como membro e alterna pausa/retomada até chegar 1 evento (≤ 90 s); falha com mensagem clara se o Realtime nunca entregar (CI run 51675352871) |
+| `tests/integration/security.test.ts` | 21 | anon, RLS por papel e tabela, escrita direta, auditoria do catálogo de privilégios, schemas internos, chaves, jogador removido, vazamento de segredos (agora tolerante a partida a frio, ≤ 30 s, exigindo evento em **todos** os membros), validação de entrada, `clean_text`, `limit_reached` (32 KB, 30 salas/24 h, 300 jogadores) |
 | `tests/integration/realtime.test.ts` | 10 | campainha no canal privado, 40 assinantes em rajada, não membro, removido, presença, falsificação, reconexão (inclusive no meio dos sorteios), atualização da página, monotonicidade da versão |
 | `tests/integration/engine-extra.test.ts` | 4 | motor SQL **na pilha do Supabase** (1000 cartelas, paridade TS, uniformidade) |
-| `playwright.config.ts`, `e2e/.gitkeep` | — | preparação da fase B |
+| `playwright.config.ts` | — | `webServer` = build + preview :4173; projetos `chromium` (tudo) e `mobile` (Pixel 7, só `@mobile`); 1 worker; retries 1 no CI |
+| `e2e/helpers.ts` | — | aparelhos (1 contexto = 1 usuário anônimo; jogadores em Pixel 7), fluxos de tela (criar sala com padrão personalizado, entrar), leitura da bola/contagem/cartelas pelo DOM, `storageSnapshot`, segundo aparelho via supabase-js, `pg` só para conferência |
+| `e2e/game.spec.ts` | 1 | partida completa: organizador + 5 jogadores + TV |
+| `e2e/resilience.spec.ts` | 6 | recarregar, offline/online, clique duplo/triplo, queda no meio do sorteio, `/organizar` sem ser organizador, chave errada, isolamento de salas |
+| `e2e/no-cache.spec.ts` | 3 | regra do dono do produto (§7.1): armazenamento, service worker, `no-store`, recarregar sem rede de RPC |
+| `e2e/errors.spec.ts` | 7 (6 × 2 projetos + 1) | mensagens em português: código inexistente, `room_locked`, removido, sala encerrada, chave da TV errada, controle positivo de entrada atrasada; BUG do aviso de remoção |
 
-Total: **49 testes de integração** em 5 arquivos.
+Total: **54 testes de integração** em 5 arquivos e **23 execuções E2E** (17 testes
+no `chromium` + 6 no `mobile`) em 4 arquivos.
 
 ### Como os ganhadores são conferidos (três verificações independentes)
 
@@ -84,7 +96,7 @@ etapas/auto-pausa/fim (stage rules), idempotência e serialização (concurrency
 RLS e ausência de escrita direta (security), `version` +1 exato por mutação e
 Realtime só para membros (realtime), sem segredos nos payloads (security).
 
-## Resultados reais
+## Resultados reais (fase A)
 
 ### Motor (unitários)
 
@@ -134,23 +146,136 @@ que o Realtime local leva ~5 s cada para responder) · engine-extra 0,3 s.
   O cliente não depende disso (snapshot ao reconectar + rede de segurança de 20 s),
   mas o caso existe; a espera do teste foi ampliada para 15 s.
 
+## Fase B — E2E no navegador
+
+### O que cada spec prova
+
+- **`game.spec.ts`** — organizador (desktop) cria sala com 3 etapas (padrão
+  **personalizado** de 1 casa movido para 1º, linha, cartela cheia), vê a chave
+  (botão só habilita após "Guardei a chave"), abre o painel; 5 jogadores (Pixel 7)
+  entram pelo link de convite; TV abre pelo link da TV (`tv-code` = código).
+  Conferido no banco: etapas e máscara gravadas; cartela de cada jogador na tela =
+  `cards.numbers`. Depois de **cada** clique em "Sortear": o painel mostra a bola
+  e a contagem iguais ao banco e as **7 telas** convergem para a mesma bola/contagem;
+  `data-state` de toda casa = conjunto sorteado no banco. Primeiro ganhador:
+  "Continuar" no painel, banner nos 5 jogadores, **"Você ganhou!" só no ganhador**,
+  casa vencedora com `data-winning`, sobreposição da TV com a cartela, "Ver cartela"
+  do organizador abre a cartela vencedora. Retomar → +3 sorteios em sincronia →
+  Encerrar → "Partida encerrada" + resumo de ganhadores no painel e nos jogadores,
+  "Fim de jogo! Feliz Natal!" na TV; nenhum erro de JavaScript nas páginas.
+- **`resilience.spec.ts`** — (1) recarregar jogador e organizador no meio do jogo:
+  mesmas 25 casas (número e estado), mesma bola/contagem, organizador continua com
+  os controles e sorteia. (2) jogador e organizador offline (`setOffline`): faixa
+  "Sem conexão…", "Sem conexão — aguarde para sortear.", Sortear/Pausar
+  desabilitados; outro aparelho do organizador (chave via `claim_host`) sorteia 3×;
+  a tela offline **não inventa estado** (mesma bola); de volta online converge sem
+  recarregar (marcador em `window` preservado) e as casas batem com o banco.
+  (3) `dblclick`, clique triplo, 3 cliques de mouse sem esperar e 3 `el.click()`
+  síncronos na mesma tarefa → **exatamente +1** sorteio no banco em cada caso.
+  (4) rede derrubada logo depois de a requisição `draw_next` sair (0 s e 2 s
+  offline) → exatamente 1 sorteio, nenhum `request_id` duplicado, telas convergem.
+  (5) estranho em `/organizar` vê "Recuperar acesso de organizador", sem
+  controles; chave errada → "Chave inválida. Confira se copiou a chave completa.";
+  chave certa → painel. (6) duas salas em paralelo (6 e 3 sorteios): cada jogador
+  vê só a própria contagem/bola e as casas marcadas só com números da própria sala.
+- **`no-cache.spec.ts`** — depois de uma partida (organizador + 2 jogadores + TV,
+  5 sorteios): `localStorage` só com `sb-127-auth-token` em todos e, **só no
+  aparelho do organizador**, `bingo:host-key:<CÓDIGO>` e `bingo:viewer-key:<CÓDIGO>`;
+  nenhum valor com cara de estado de jogo; `sessionStorage`, IndexedDB e Cache
+  Storage vazios; 0 service workers; recarregar sem rede falha
+  (`ERR_INTERNET_DISCONNECTED`), ou seja, nada do app fica guardado offline.
+  Todas as 17 RPCs do jogador (`get_room_by_code`, `join_room`, `get_room_state`)
+  saíram com `Cache-Control: no-cache` e `Pragma: no-cache` (cabeçalhos que o
+  Chromium só acrescenta para `cache: 'no-store'`/`reload` — Fetch spec), com
+  resposta da rede, 0 servidas do cache HTTP (CDP `requestServedFromCache` /
+  `fromDiskCache`); cada recarga faz um novo `get_room_state`. Com
+  `get_room_state` bloqueado na recarga: sem bola, sem contagem e sem cartela
+  (nunca os números antigos), tela de carregamento/erro; o organizador sorteia
+  nesse meio-tempo e, liberada a rede, o jogador mostra o estado **novo** do banco.
+- **`errors.spec.ts`** (`@mobile`: roda no desktop e no Pixel 7) — "O código tem 6
+  letras e números."; código inexistente (formulário e link direto) → "Sala não
+  encontrada" + "Confira o código ou peça um novo link ao organizador.";
+  `room_locked` → "A partida já começou" + "…não aceita novos jogadores." + "Peça
+  para acompanhar pela TV."; entrada atrasada ligada → entra com 25 casas
+  (controle positivo); removido pelo painel → "Você saiu da sala" + "Você foi
+  removido desta sala pelo organizador." (e de novo ao tentar entrar após
+  recarregar); sala encerrada → "Esta partida já acabou" + "Esta partida já foi
+  encerrada."; TV com chave errada → "Chave inválida".
+
+### Resultados reais (`npm run test:e2e`)
+
+| Execução (UTC) | Resultado | Duração |
+|---|---|---|
+| 1 — 22:25 | 22 ✔ / 1 ✘ (BUG aviso de remoção) | 2 min 6 s (inclui build) |
+| 2 — 22:27 | 22 ✔ / 1 ✘ (o mesmo BUG) | 2 min 7 s |
+| 3 — 22:30, `CI=1` (retries 1, relatório HTML, servidor novo) | 22 ✔ / 1 ✘ (o mesmo BUG, também na nova tentativa) | 2 min 55 s |
+
+**Instabilidade: nenhuma** nas 3 execuções completas nem nas execuções
+isoladas de cada arquivo durante o desenvolvimento (fora a falha de propósito).
+
+Integração depois das mudanças (2 execuções, 22:29 e 22:34): **52 ✔ / 2 ✘** (os 2
+BUGs abaixo), 44 s; aquecimento do Realtime: 1º evento em 551 ms / 209 ms
+(pilha já aquecida). Unitários: **186/186**. `tsc` (strict) e `oxlint` limpos em
+`tests/`, `e2e/`, `playwright.config.ts`, `vite.config.ts`; `npm run typecheck` ok.
+
+### Métricas E2E (`[metrics]`)
+
+- Sorteios até o 1º ganhador (etapa de 1 casa): 3, 8 e 5.
+- Convergência das 7 telas depois que o painel mostrou a bola: mediana 11–134 ms,
+  máximo 112–893 ms.
+- Convergência ao voltar online: 111–120 ms.
+- Cliques rápidos → sorteios: `dblclick` +1; triplo +1; 3 cliques de mouse +1;
+  3 cliques síncronos +1 (os excedentes recebem `stale_seq` no servidor).
+- Tela "Você saiu da sala" depois da remoção: **18,5 s** (sempre; é o poll de 20 s).
+
 ## Falhas encontradas
 
-### 1. BUG (baixa) — nomes visualmente vazios são aceitos
+Testes `BUG:` **falham de propósito** até a correção (o Tech Lead corrige; o QA
+não altera `src/**` nem `supabase/migrations/**`).
 
-- Teste: `security.test.ts › security: input validation › BUG: visually blank names (only NBSP / zero-width / ideographic spaces) must be rejected with invalid_name` (**falha de propósito** até a correção).
-- Reprodução: `join_room(p_code, p_name => E'\u00A0')` (ou `U+200B`, `U+3000`,
-  `U+2007 U+202F`, `U+FEFF`); idem `create_room(p_name => …)`.
-- Esperado: `invalid_name` ("nome aparado com 1..30 caracteres", docs/supabase.md).
-- Obtido: sucesso — `btrim()` só remove o espaço ASCII, então aparece um jogador
-  (ou sala) "sem nome" no lobby e na lista de ganhadores.
-- Onde: `public.join_room`, `public.create_room` (e `players_name_len`/`rooms_name_len`).
-  Sugestão: aparar também os espaços Unicode (`U+00A0`, `U+2000–U+200D`,
-  `U+202F`, `U+3000`, `U+FEFF`) antes de medir o tamanho, e rejeitar caracteres
-  de controle/formatação (quebra de linha, `U+202E`, que inverte o texto e
-  permite "fantasiar" nomes).
+### Abertas (fase B)
 
-### 2. Instabilidade do próprio teste (corrigida)
+**B1. BUG (baixa, UX) — o jogador removido só descobre no poll de 20 s**
+- Teste: `e2e/errors.spec.ts › BUG: a removed player is told in real time (≤ 8 s), not only at the 20 s poll`.
+- Reprodução: jogador entra no lobby; organizador chama `remove_player`.
+- Esperado: "Você saiu da sala" em poucos segundos (campainha do Realtime, como as demais mudanças).
+- Obtido: 18,5 s em todas as execuções. `remove_player` incrementa a versão, mas o
+  jogador já não é membro (`rooms_select_member` → `is_member`), então a RLS filtra
+  o evento e só o poll de 20 s (`useRoomSync`) traz o `player_removed`.
+  Sugestão: tratar `CHANNEL_ERROR`/perda de acesso ao canal como gatilho de refetch,
+  ou avisar por outro meio (ex.: refetch quando o canal privado é recusado).
+
+**B2. BUG (baixa, contrato) — configuração > 32 KB devolve `invalid_config`, não `limit_reached`**
+- Teste: `security.test.ts › security: anti-abuse limits (limit_reached) › BUG: config larger than 32 KB must be refused with limit_reached …`.
+- Reprodução: `create_room(p_config => {…config válida…, "padding": "x"×40000})`
+  (idem `update_room_config`).
+- Esperado: `limit_reached` (docs/architecture.md §4: "limites anti-abuso: … configuração ≤ 32 KB").
+- Obtido: `invalid_config` (`octet_length(p_config::text) > 32768` em `20261224000300_rpc.sql`).
+  Ou o código ou a documentação deve mudar; a mensagem mostrada ao usuário também muda.
+
+**B3. BUG (baixa) — quebra de linha/tab no nome cola as palavras**
+- Teste: `security.test.ts › security: input validation › BUG: newline / tab in a name collapse to a single space …`.
+- Reprodução: `join_room(p_name => E'Ana\nMaria\tSilva')`.
+- Esperado: `Ana Maria Silva` (pedido de QA: "newline collapse").
+- Obtido: `AnaMariaSilva` — `private.clean_text` **remove** `U+0000–U+001F`
+  em vez de convertê-los em espaço. Sugestão: mapear `\n`, `\r`, `\t` para espaço
+  antes de remover os demais controles.
+
+### Corrigidas
+
+**A1. Nomes visualmente vazios** (NBSP, ZWSP, U+3000, U+2007+U+202F, BOM,
+U+202E, `\n\t`) — corrigido por `private.clean_text`. O teste foi renomeado para
+`visually blank names … are rejected with invalid_name` e passa; o novo teste
+`clean_text: …` confere o valor gravado: U+202E/U+202C removidos, ZWSP/ZWJ
+removidos, NBSP/U+3000/U+2007 viram espaço, espaços repetidos colapsam, BOM
+removido; nome da sala, prêmio e nome do padrão passam pela mesma limpeza.
+
+**Limites anti-abuso** (antes: risco médio "sem limites"): confirmados por teste —
+30 salas por sessão em 24 h (a 31ª → `limit_reached`; outra sessão não é afetada),
+300 jogadores por sala (o 301º → `limit_reached`; quem já está na sala reentra
+normalmente; 300 logins + entradas em ~2 s), configuração de ~30 KB aceita.
+
+### Instabilidade do próprio teste (fase A, corrigida)
 
 O controle negativo do verificador de ganhadores escolhia um ganhador com
 `draw_seq` estritamente entre o 1º e o último sorteio; em 1 de 6 execuções não
@@ -158,8 +283,15 @@ havia nenhum. Agora o teste sorteia até haver ganhador e faz mais um sorteio.
 
 ### Observações (não falham testes; decisão do Tech Lead)
 
-- Depois dos 75 sorteios, se a última etapa não fechou a cota, a sala continua
-  `running` sem nada para sortear (`no_numbers_left`); só o organizador encerra.
+- ~~Depois dos 75 sorteios a sala continuava `running`~~ — agora encerra sozinha
+  (`audit` `no_numbers_left`); expectativas de integração ajustadas pelo Tech Lead.
+- Cliques síncronos repetidos em "Sortear" (mesma tarefa do navegador) passam pela
+  trava `drawing` (estado React ainda não atualizado) e geram 2 requisições extras
+  com o mesmo `expected_seq`; o servidor recusa com `stale_seq` (nenhum número
+  extra), mas o organizador pode ver o aviso "Outro número acabou de ser sorteado".
+  Só acontece com cliques programáticos; cliques reais (duplo/triplo) não disparam.
+- Um jogador removido que recarrega a página vê o formulário de entrada (o
+  `get_room_by_code` não diz "removido"); só ao tentar entrar recebe "Você saiu da sala".
 - Erros do Postgres que fogem do contrato de códigos chegam crus ao cliente:
   `22P05` (texto com `\u0000` em nome/prêmio — barrado antes da função rodar),
   `22P02` (`p_room_id`/`p_request_id` que não é UUID, `p_expected_seq` não numérico).
@@ -179,15 +311,17 @@ política executáveis, toda função `SECURITY DEFINER` com `search_path=''`,
 chaves fora de qualquer payload (API, Realtime, auditoria), canal privado
 recusado a não membro e sem falsificação de presença/broadcast.
 
-1. **Média — sem limites de abuso**: qualquer sessão anônima cria salas sem limite
+1. ~~**Média — sem limites de abuso**~~ (fase B: limites de 30 salas/24 h,
+   300 jogadores/sala e 32 KB de configuração implementados e testados; restam
+   CAPTCHA no login anônimo e limite de corpo no gateway). Texto original: qualquer sessão anônima cria salas sem limite
    e uma sala aceita jogadores sem limite. Cada entrada gera cartelas, incrementa
    a versão e dispara um evento para todos os membros; `get_room_state` cresce com
    o número de jogadores. Um corpo de 5 MB em `p_config` também foi aceito
    (chaves desconhecidas são descartadas, mas o custo de parse existe).
    Sugestão: teto de jogadores por sala e de salas por usuário/hora; CAPTCHA no
    login anônimo em produção; limite de tamanho do corpo no gateway.
-2. **Baixa — nomes/prêmios com caracteres invisíveis, de controle e bidi**
-   (ver Falha 1): permitem nomes em branco e nomes "fantasiados" em listas de ganhadores.
+2. ~~**Baixa — nomes/prêmios com caracteres invisíveis, de controle e bidi**~~
+   corrigido por `private.clean_text` (ver A1; resta B3).
 3. **Baixa — identificadores estáveis visíveis a membros**: `players.user_id`,
    `draws.drawn_by`, `draws.request_id` e `rooms.created_by` (também no Realtime)
    expõem o UUID anônimo do aparelho, que é o mesmo em todas as salas (permite
@@ -201,25 +335,54 @@ recusado a não membro e sem falsificação de presença/broadcast.
 
 ## Pendências e riscos para o CI
 
-- **`npm run test:e2e` vai falhar no CI até existir algum teste E2E**: com
-  `e2e/` vazio o Playwright sai com código 1 ("No tests found"; confirmado com
-  `--list`). Opções: fase B entregar testes, ou o dono do `package.json`/CI usar
-  `--pass-with-no-tests` provisoriamente.
-- `src/engine/sql-parity.test.ts` exige um PostgreSQL "puro" e é **pulado no CI**
-  (o job `quality` não tem banco e o job `integration` não roda os unitários).
-  `engine-extra.test.ts` cobre o motor SQL na pilha do Supabase no CI.
+- **Realtime a frio** (run 51675352871: assinantes com 0 eventos numa pilha recém
+  iniciada): resolvido com `tests/integration/global-setup.ts` (ligado em
+  `vite.config.ts` → projeto `integration` → `globalSetup`) e com o teste de
+  vazamento de segredos tolerante a atraso inicial (≤ 30 s, alternando
+  pausa/retomada até **cada** membro receber um evento, e depois exigindo a pausa
+  final com `last_draw_seq = 10` em todos). Testado também o caminho de falha
+  (`REALTIME_WARMUP_MS=1` → erro claro e saída 1). O projeto `unit` não é afetado.
+- **Enquanto houver testes `BUG:` abertos o job `integration` fica vermelho** e,
+  como `test:e2e` é o passo seguinte, **o E2E nem roda no CI** até B2/B3 serem
+  corrigidos (ou o passo de integração usar `continue-on-error`/`if: always()`).
+  O próprio E2E também fica vermelho por B1.
+- O CI precisa de `pg` e de `ENGINE_PG_URL` no E2E (já exportado no passo de
+  status) e do Chromium (`npx playwright install --with-deps chromium`). Localmente
+  foi usado o Chromium pré-instalado (`/opt/pw-browsers`, revisão 1243 = a do Playwright 1.63).
+- `src/engine/sql-parity.test.ts` exige um PostgreSQL "puro" e é **pulado no CI**.
+- **Migração editada no lugar**: `clean_text`, `limit_reached` e o fim automático
+  foram escritos dentro de `20261224000300_rpc.sql` já existente; um banco que já
+  aplicou essa versão (produção) **não** recebe as mudanças com `supabase db push`.
+  Precisa de uma migração nova (ou reaplicação manual) antes de publicar.
 
-## Lacunas para a fase B (navegador)
+## Critérios de aceite
 
-- Fluxos de tela: criar sala, entrar pelo link/QR, lobby, sorteio, auto-pausa,
-  retomada, ganhadores, modo TV, organizador em segundo aparelho com a chave.
-- `useRoomSync` real: coalescência de snapshots, guarda de versão com eventos de
-  mesma versão, estados `connecting/live/reconnecting/offline`, rede de segurança
-  de 20 s, `visibilitychange`/`online`.
-- Regra "sem cache de jogo no navegador": conferir que nada de jogo vai para
-  `localStorage`/`sessionStorage`/IndexedDB/Cache API, que não há service worker,
-  que as requisições usam `no-store` e que, offline, as ações ficam desabilitadas
-  e os dados marcados como desatualizados.
-- Recarregar a página e trocar de aba no celular (projeto `mobile`, Pixel 7).
-- Mensagens em português para cada código de erro (e para erros desconhecidos).
-- Toque duplo no botão "Sortear" (idempotência vista pela interface).
+| # | Critério | Situação | Teste(s) que provam |
+|---|---|---|---|
+| 1 | Sala criada | ✔ | `e2e/game.spec.ts` (tela Criar sala → chave → painel; etapas/máscara no banco); `security.test.ts` (validação de config, limites) |
+| 2 | Link de convite | ✔ | `e2e/game.spec.ts` (5 jogadores entram pelo `invite-link`; TV pelo `tv-link`); `errors.spec.ts` (link para código inexistente) |
+| 3 | Diversos jogadores entram | ✔ | `e2e/game.spec.ts` (5 contextos = 5 usuários anônimos); `multiplayer.test.ts` (40 simultâneos); `security.test.ts` (300 por sala) |
+| 4 | Cada um recebe cartela | ✔ | `e2e/game.spec.ts` (cartela na tela = `cards.numbers` de cada jogador); `multiplayer.test.ts`, `engine-extra.test.ts` (cartelas válidas e distintas) |
+| 5 | Organizador inicia sorteio | ✔ | `e2e/game.spec.ts` ("Começar partida", "Sortear"); `resilience.spec.ts` (só o organizador: `/organizar` sem chave e chave errada); `concurrency.test.ts` (sorteio sem privilégio) |
+| 6 | Todos veem o mesmo número simultaneamente | ✔ | `e2e/game.spec.ts` (7 telas iguais após cada sorteio, mediana ≤ 134 ms); `multiplayer.test.ts` (40 × 75 snapshots); `realtime.test.ts` |
+| 7 | Cartelas atualizam automaticamente | ✔ | `e2e/game.spec.ts` (`data-state` = sorteios do banco após cada bola); `resilience.spec.ts` (após offline e em 2 salas) |
+| 8 | Padrões identificados corretamente | ✔ | `e2e/game.spec.ts` (padrão personalizado: ganhador, casa `data-winning`); `multiplayer.test.ts` (três verificações independentes); `src/engine/*.test.ts` |
+| 9 | Ganhadores validados no backend | ✔ | `multiplayer.test.ts`/`concurrency.test.ts` (SQL + TS + simulação exata das regras); `e2e/game.spec.ts` (banner = tabela `winners`) |
+| 10 | Pausar e retomar | ✔ | `e2e/game.spec.ts` (auto-pausa no ganhador → "Continuar"); `resilience.spec.ts` (Pausar desabilitado offline); `concurrency.test.ts` (pausa × sorteio) |
+| 11 | Atualizar a página não perde progresso | ✔ | `e2e/resilience.spec.ts` (jogador e organizador); `no-cache.spec.ts` (recarga sempre busca o banco); `realtime.test.ts` |
+| 12 | Múltiplas salas independentes | ✔ | `e2e/resilience.spec.ts` (2 salas na interface); `concurrency.test.ts` (5 salas × 75 sorteios) |
+| 13 | Testes de concorrência aprovados | ✔ | `concurrency.test.ts` (11/11); `e2e/resilience.spec.ts` (clique duplo/triplo e queda no meio do sorteio → exatamente 1 número) |
+| 14 | Publicado e acessível | pendente (validação em produção pelo Tech Lead) | — (o E2E roda contra o build de produção com base `/bingo/` em `vite preview`) |
+
+Regra do dono do produto (§7.1, sem cache de jogo no navegador): ✔ —
+`e2e/no-cache.spec.ts` (3 testes) + `resilience.spec.ts` (offline desabilita ações, sem estado inventado).
+
+## Riscos restantes
+
+- B1–B3 abertos (baixa gravidade) e a migração editada no lugar (alto impacto se
+  for a produção sem migração nova).
+- O E2E cobre Chromium (desktop e emulação Pixel 7); Safari/iOS e Firefox não
+  foram testados (o CI só instala Chromium).
+- Rede ruim real (latência alta, perda parcial) não foi simulada; só offline total.
+- Os limites (30 salas/24 h) são por sessão anônima: um script que cria sessões
+  novas contorna o limite sem CAPTCHA.
