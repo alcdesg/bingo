@@ -1,0 +1,196 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/*
+ * Bingo de Natal — design tokens (Agente 01 UX/UI).
+ * Paleta festiva e contida: verde-pinheiro (primária), vermelho-cranberry
+ * (festiva), dourado (destaque/vitória) sobre fundo creme.
+ * Todas as cores de texto sobre fundo têm contraste >= 4.5:1 (WCAG AA).
+ * Colunas B I N G O com cor própria (texto branco >= 5.4:1), mas nunca como
+ * único indicador: letras sempre visíveis.
+ */
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --radius: 0.875rem;
+
+  --background: #fbf7ef;
+  --foreground: #1c2621;
+  --card: #ffffff;
+  --card-foreground: #1c2621;
+  --popover: #ffffff;
+  --popover-foreground: #1c2621;
+
+  --primary: #1b5e3b; /* verde-pinheiro */
+  --primary-foreground: #ffffff;
+  --festive: #b3263e; /* cranberry */
+  --festive-foreground: #ffffff;
+  --gold: #e3b23c;
+  --gold-foreground: #3b2a00;
+  --gold-soft: #fbefc4;
+
+  --secondary: #efe7d6;
+  --secondary-foreground: #1c2621;
+  --muted: #f1ebdd;
+  --muted-foreground: #5a6560;
+  --accent: #e6efe8;
+  --accent-foreground: #143f29;
+
+  --destructive: #b42318;
+  --destructive-foreground: #ffffff;
+  --success: #17734a;
+  --success-foreground: #ffffff;
+  --warning: #a35400;
+  --warning-foreground: #ffffff;
+
+  --border: #e3dacb;
+  --input: #d6cbb7;
+  --ring: #1b5e3b;
+
+  /* Colunas do bingo */
+  --col-b: #1d5fb4;
+  --col-i: #b4233c;
+  --col-n: #17734a;
+  --col-g: #a35400;
+  --col-o: #6d3fa6;
+}
+
+@theme inline {
+  --font-sans:
+    "Nunito", ui-rounded, "SF Pro Rounded", system-ui, -apple-system,
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display:
+    ui-rounded, "SF Pro Rounded", "Nunito", system-ui, -apple-system,
+    "Segoe UI", Roboto, sans-serif;
+
+  --radius-sm: calc(var(--radius) - 6px);
+  --radius-md: calc(var(--radius) - 3px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 10px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-festive: var(--festive);
+  --color-festive-foreground: var(--festive-foreground);
+  --color-gold: var(--gold);
+  --color-gold-foreground: var(--gold-foreground);
+  --color-gold-soft: var(--gold-soft);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-col-b: var(--col-b);
+  --color-col-i: var(--col-i);
+  --color-col-n: var(--col-n);
+  --color-col-g: var(--col-g);
+  --color-col-o: var(--col-o);
+
+  --animate-ball-pop: ball-pop 650ms cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  --animate-stamp: stamp 320ms cubic-bezier(0.2, 1.3, 0.4, 1) both;
+  --animate-last-pulse: last-pulse 1.6s ease-in-out infinite;
+  --animate-banner-in: banner-in 500ms cubic-bezier(0.2, 1.2, 0.4, 1) both;
+
+  @keyframes ball-pop {
+    0% {
+      transform: scale(0.3) rotate(-25deg);
+      opacity: 0;
+    }
+    60% {
+      transform: scale(1.08) rotate(4deg);
+      opacity: 1;
+    }
+    100% {
+      transform: scale(1) rotate(0);
+      opacity: 1;
+    }
+  }
+  @keyframes stamp {
+    0% {
+      transform: scale(1.6);
+      opacity: 0;
+    }
+    100% {
+      transform: scale(1);
+      opacity: 1;
+    }
+  }
+  @keyframes last-pulse {
+    0%,
+    100% {
+      box-shadow: 0 0 0 0 color-mix(in oklab, var(--gold) 70%, transparent);
+    }
+    50% {
+      box-shadow: 0 0 0 6px color-mix(in oklab, var(--gold) 0%, transparent);
+    }
+  }
+  @keyframes banner-in {
+    0% {
+      transform: translateY(-12px) scale(0.96);
+      opacity: 0;
+    }
+    100% {
+      transform: none;
+      opacity: 1;
+    }
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    min-height: 100svh;
+    margin: 0;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* Utilitário: números tabulares para placares e cartelas. */
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Respeita "reduzir movimento": desliga animações e transições. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
