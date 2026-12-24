@@ -195,6 +195,25 @@ cartelas vencedoras e contagens. Ninguém vê `*_key_hash` (estão em `private.r
    `visibilitychange → visible` e a cada 20 s (rede de segurança): refaz snapshot.
 5. Estado de conexão exposto: `connecting | live | reconnecting | offline`.
 
+## 7.1 Regra do dono do produto: sem cache de jogo no navegador
+
+Toda interação e leitura de jogo vai **direto ao banco** (RPC no Supabase).
+Aceitamos que a qualidade da rede seja determinante.
+
+- Proibido guardar estado de jogo (sala, sorteios, cartelas, ganhadores) em
+  `localStorage`, `sessionStorage`, IndexedDB, Cache API ou service worker.
+  Não há PWA/service worker.
+- Sem UI otimista: um número, entrada, pausa ou ganhador só aparece depois que o
+  banco confirma (resposta da RPC ou novo snapshot).
+- Requisições com `cache: 'no-store'` (fetch customizado no cliente Supabase).
+- O snapshot vive apenas em memória (estado React) e é sempre o último devolvido
+  pelo banco. Ao recarregar a página, tudo é buscado de novo.
+- Sem conexão: a tela indica claramente "Sem conexão", desabilita todas as ações
+  e marca os dados exibidos como desatualizados até um novo snapshot chegar.
+- Exceções (não são estado de jogo): a sessão de autenticação do Supabase
+  (identidade do aparelho) e a chave do organizador/da TV no aparelho do próprio
+  organizador.
+
 ## 8. Propriedade de arquivos (coordenação entre agentes)
 
 | Agente | Arquivos |
