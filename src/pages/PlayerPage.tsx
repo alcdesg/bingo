@@ -1,0 +1,321 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { LayoutGridIcon, PauseIcon, SparklesIcon } from 'lucide-react'
+import { Link, useParams } from 'react-router-dom'
+import type { RoomLookup } from '@/types/contracts'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  BallDisplay,
+  BingoCard,
+  LoadingScreen,
+  Logo,
+  NumberBoard,
+  RecentDraws,
+  StatusPill,
+  rpcErrorMessage,
+} from '@/components/bingo'
+import { api, errorCode, type ApiErrorCode } from '@/lib/api'
+import { normalizeCode } from '@/lib/code'
+import { bannerWinners, cardViews, currentStage, drawnNumbers, playerExcludedFromStage, plural } from '@/lib/game'
+import { useOnline } from '@/hooks/useOnline'
+import { useReconnectToast } from '@/hooks/useReconnectToast'
+import { useRoomLookup } from '@/hooks/useRoomLookup'
+import { useRoomSync } from '@/hooks/useRoomSync'
+import type { PresencePayload } from '@/lib/roomChannel'
+import { CurrentStage } from './parts/CurrentStage'
+import { RoomError } from './parts/RoomError'
+import { RoomHeader } from './parts/RoomHeader'
+import { StageList } from './parts/StageList'
+import { WinnerAnnouncements, WinnersSummary } from './parts/winners'
+
+export default function PlayerPage() {
+  const code = normalizeCode(useParams().code ?? '')
+  const { lookup, error, loading, reload } = useRoomLookup(code)
+  const [joined, setJoined] = useState<string | null>(null)
+
+  if (joined) return <PlayerGame key={joined} roomId={joined} code={code} />
+  if (loading) return <LoadingScreen message="Carregando a sala…" />
+  if (error || !lookup) return <RoomError code={error?.code ?? 'unknown'} onRetry={reload} />
+  if (lookup.is_player) return <PlayerGame key={lookup.room_id} roomId={lookup.room_id} code={code} />
+  if (!lookup.accepting_players) {
+    return <RoomError code={lookup.status === 'finished' ? 'room_finished' : 'room_locked'} extra={hostLink(lookup)} />
+  }
+  return <JoinForm lookup={lookup} onJoined={setJoined} />
+}
+
+function hostLink(lookup: RoomLookup) {
+  if (!lookup.is_host) return null
+  return (
+    <Button asChild size="lg">
+      <Link to={`/sala/${lookup.code}/organizar`}>Ir para o painel</Link>
+    </Button>
+  )
+}
+
+function JoinForm({ lookup, onJoined }: { lookup: RoomLookup; onJoined: (roomId: string) => void }) {
+  const online = useOnline()
+  const [name, setName] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [fatal, setFatal] = useState<ApiErrorCode | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    const n = name.trim()
+    if (n.length < 1 || n.length > 30) {
+      setError(rpcErrorMessage('invalid_name'))
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await api.joinRoom(lookup.code, n)
+      onJoined(res.room_id)
+    } catch (err) {
+      const c = errorCode(err)
+      if (c === 'room_locked' || c === 'room_finished' || c === 'player_removed' || c === 'room_not_found') setFatal(c)
+      else setError(rpcErrorMessage(c))
+      setBusy(false)
+    }
+  }
+
+  if (fatal) return <RoomError code={fatal} />
+
+  return (
+    <form onSubmit={submit} className="mx-auto flex min-h-svh w-full max-w-md flex-col gap-6 px-4 pt-8 pb-4" noValidate>
+      <div className="flex justify-center">
+        <Logo size="md" />
+      </div>
+      <div className="flex flex-col gap-2">
+        <p className="text-center text-muted-foreground">Você foi convidado para</p>
+        <Card>
+          <CardContent className="flex flex-col items-center gap-2 text-center">
+            <h1 className="font-display text-2xl font-black" data-testid="room-name">
+              {lookup.name}
+            </h1>
+            <StatusPill status={lookup.status} />
+          </CardContent>
+        </Card>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="player-name" className="text-base">
+          Seu nome
+        </Label>
+        <Input
+          id="player-name"
+          autoFocus
+          maxLength={30}
+          autoComplete="nickname"
+          enterKeyHint="go"
+          placeholder="Ex.: Vó Maria"
+          value={name}
+          aria-invalid={Boolean(error)}
+          aria-describedby="player-name-help"
+          onChange={(e) => {
+            setName(e.target.value)
+            setError(null)
+          }}
+        />
+        <p id="player-name-help" className={error ? 'text-sm font-bold text-destructive' : 'text-sm text-muted-foreground'}>
+          {error ?? 'É assim que a família vai ver você se ganhar.'}
+        </p>
+      </div>
+      <div className="mt-auto flex flex-col gap-2">
+        {!online && <p className="text-center text-sm font-bold text-destructive">Sem conexão — aguarde para entrar.</p>}
+        <Button type="submit" size="lg" disabled={busy || !online}>
+          {busy ? 'Entrando…' : 'Entrar no bingo'}
+        </Button>
+        {hostLink(lookup)}
+      </div>
+    </form>
+  )
+}
+
+function PlayerGame({ roomId, code }: { roomId: string; code: string }) {
+  const [presence, setPresence] = useState<PresencePayload | null>(null)
+  const sync = useRoomSync(roomId, { presence })
+  const { snapshot: s, connection, stale } = sync
+  useReconnectToast(connection)
+
+  const me = s?.players.find((p) => p.id === s.me.player_id) ?? null
+  const meId = me?.id ?? null
+  const meName = me?.name ?? null
+  // Presença: quem sou eu nesta sala (vem do snapshot do banco).
+  if (meId && meName && (presence?.player_id !== meId || presence?.name !== meName)) {
+    setPresence({ role: 'player', player_id: meId, name: meName })
+  }
+
+  const drawnList = useMemo(() => (s ? drawnNumbers(s.draws) : []), [s])
+  const drawn = useMemo(() => new Set(drawnList), [drawnList])
+  const views = useMemo(() => (s ? cardViews(s, drawn) : []), [s, drawn])
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const status = s?.room.status
+  useEffect(() => {
+    titleRef.current?.focus()
+  }, [status])
+
+  if (sync.fatal) return <RoomError code={sync.fatal.code} />
+  if (!s) {
+    if (sync.lastError) return <RoomError code={sync.lastError.code} onRetry={() => void sync.refresh()} />
+    return <LoadingScreen message="Entrando na sala…" />
+  }
+  if (!s.me.player_id) {
+    // Host/TV sem cartela nesta sala.
+    return <RoomError code="not_member" />
+  }
+
+  const room = s.room
+  const stage = currentStage(s)
+  const winnersNow = bannerWinners(s)
+  const iWonNow = winnersNow.some((w) => w.player_id === s.me.player_id)
+  const excluded =
+    stage && stage.status === 'active' && playerExcludedFromStage(s, s.me.player_id, stage) &&
+    !s.winners.some((w) => w.stage_id === stage.id && w.player_id === s.me.player_id)
+  const playing = room.status === 'running' || room.status === 'paused'
+  const activePlayers = s.players.filter((p) => p.status === 'active').length
+
+  const cards = (
+    <section aria-label={views.length > 1 ? 'Suas cartelas' : 'Sua cartela'} className="flex flex-col gap-2">
+      {room.status === 'lobby' && (
+        <h2 className="font-display text-xl font-extrabold">{views.length > 1 ? 'Suas cartelas' : 'Sua cartela'}</h2>
+      )}
+      <div
+        className={
+          views.length > 1
+            ? '-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-3'
+            : 'flex justify-center'
+        }
+        data-testid="cards"
+      >
+        {views.map((v) => (
+          <div key={v.card.id} className={views.length > 1 ? 'w-[88%] shrink-0 snap-center sm:w-auto' : 'w-full max-w-sm'}>
+            <BingoCard
+              numbers={v.card.numbers}
+              drawn={drawn}
+              lastNumber={room.last_draw_number}
+              hintMask={v.hintMask}
+              missing={v.missing}
+              winningMask={v.winningMask}
+              cardNo={v.card.card_no}
+              size="md"
+              className="mx-auto"
+            />
+          </div>
+        ))}
+      </div>
+      {views.length > 1 && (
+        <p className="text-center text-sm text-muted-foreground sm:hidden">Deslize para ver as outras cartelas.</p>
+      )}
+    </section>
+  )
+
+  return (
+    <div className="flex min-h-svh flex-col" aria-busy={stale || undefined}>
+      <div className="sticky top-0 z-30">
+        <RoomHeader room={room} connection={connection} className="static" />
+        {playing && (
+          <div className="border-b bg-background/95 backdrop-blur">
+            <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-2">
+              <BallDisplay number={room.last_draw_number} seq={room.last_draw_seq} size="md" className="shrink-0" />
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <CurrentStage snapshot={s} />
+                <RecentDraws drawn={drawnList.slice(0, -1)} max={4} />
+                <p className="text-xs text-muted-foreground" data-testid="draw-count">
+                  Bola {room.last_draw_seq} de 75
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <main className={`mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-4 ${stale ? 'opacity-60' : ''}`}>
+        {room.status === 'lobby' && (
+          <div className="flex flex-col gap-1">
+            <h1 ref={titleRef} tabIndex={-1} className="font-display text-2xl font-black outline-none" data-testid="lobby-title">
+              🎄 Você está dentro, {me?.name}!
+            </h1>
+            <p className="flex items-center gap-2 text-muted-foreground">
+              <SparklesIcon aria-hidden="true" className="size-4 animate-pulse" /> Aguardando o organizador começar…
+            </p>
+          </div>
+        )}
+        {playing && (
+          <h1 ref={titleRef} tabIndex={-1} className="sr-only">
+            {room.name} — {me?.name}
+          </h1>
+        )}
+        {room.status === 'paused' && room.pause_reason === 'manual' && (
+          <Alert variant="info">
+            <PauseIcon aria-hidden="true" />
+            <AlertDescription className="text-base font-bold">Jogo pausado pelo organizador.</AlertDescription>
+          </Alert>
+        )}
+
+        {room.status === 'finished' && (
+          <div className="flex flex-col gap-2 text-center">
+            <h1 ref={titleRef} tabIndex={-1} className="font-display text-3xl font-black outline-none">
+              Partida encerrada
+            </h1>
+            <p className="text-muted-foreground">Obrigado por jogar, {me?.name}! Feliz Natal!</p>
+          </div>
+        )}
+
+        {winnersNow.length > 0 && (
+          <WinnerAnnouncements snapshot={s} winners={winnersNow} meId={s.me.player_id} />
+        )}
+        {iWonNow && <p className="sr-only">Você ganhou!</p>}
+        {excluded && (
+          <Badge variant="gold" className="self-center text-sm">
+            Você já ganhou — boa sorte para os outros!
+          </Badge>
+        )}
+
+        {room.status === 'finished' && <WinnersSummary snapshot={s} />}
+
+        <p className="text-center text-base font-bold" data-testid="player-name">
+          {me?.name}
+        </p>
+        {cards}
+
+        {playing && (
+          <Dialog>
+            <DialogTrigger asChild>
+              <Button variant="outline" className="self-center">
+                <LayoutGridIcon aria-hidden="true" /> Ver todos os números ({drawnList.length}/75)
+              </Button>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Números sorteados</DialogTitle>
+              </DialogHeader>
+              <NumberBoard drawn={drawnList} last={room.last_draw_number} size="md" />
+            </DialogContent>
+          </Dialog>
+        )}
+
+        {room.status !== 'finished' && (
+          <section className="flex flex-col gap-2" aria-labelledby="stages-h">
+            <h2 id="stages-h" className="font-display text-xl font-extrabold">
+              Etapas e prêmios
+            </h2>
+            <StageList snapshot={s} />
+          </section>
+        )}
+        <p className="text-center text-sm text-muted-foreground" data-testid="players-count">
+          {plural(activePlayers, 'jogador', 'jogadores')} na sala · código {code}
+        </p>
+        {room.status === 'finished' && (
+          <Button asChild size="lg" variant="outline">
+            <Link to="/">Voltar ao início</Link>
+          </Button>
+        )}
+      </main>
+    </div>
+  )
+}

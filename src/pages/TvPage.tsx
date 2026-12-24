@@ -1,0 +1,320 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { MaximizeIcon, MonitorXIcon } from 'lucide-react'
+import { useParams, useSearchParams } from 'react-router-dom'
+import type { RoomLookup, RoomSnapshot } from '@/types/contracts'
+import { Button } from '@/components/ui/button'
+import {
+  BallDisplay,
+  BingoCard,
+  ConnectionBadge,
+  ErrorScreen,
+  LoadingScreen,
+  Logo,
+  NumberBoard,
+  QrCode,
+  RecentDraws,
+  StatusPill,
+  WinnerBanner,
+} from '@/components/bingo'
+import { api, RpcError, toRpcError } from '@/lib/api'
+import { inviteLink, normalizeCode, normalizeKey } from '@/lib/code'
+import { bannerWinners, drawnNumbers, plural, winnerView } from '@/lib/game'
+import type { PresencePayload } from '@/lib/roomChannel'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { useRoomLookup } from '@/hooks/useRoomLookup'
+import { useRoomSync } from '@/hooks/useRoomSync'
+import { CurrentStage } from './parts/CurrentStage'
+import { HomeButton, RoomError } from './parts/RoomError'
+import { TieLabel } from './parts/winners'
+
+export default function TvPage() {
+  const code = normalizeCode(useParams().code ?? '')
+  const [params] = useSearchParams()
+  const key = params.get('k')
+  const { lookup, error, loading, reload } = useRoomLookup(code)
+
+  if (loading) return <LoadingScreen message="Carregando a sala…" />
+  if (error || !lookup) return <RoomError code={error?.code ?? 'unknown'} onRetry={reload} />
+  if (lookup.is_host || lookup.is_viewer) return <TvScreen key={lookup.room_id} roomId={lookup.room_id} lookup={lookup} />
+  if (!key) {
+    return (
+      <ErrorScreen
+        icon={<MonitorXIcon />}
+        title="Link da TV incompleto"
+        message="Peça ao organizador o link da TV (ele está em Compartilhar → Abrir na TV)."
+        action={<HomeButton />}
+      />
+    )
+  }
+  return <JoinViewer lookup={lookup} viewerKey={normalizeKey(key)} />
+}
+
+function JoinViewer({ lookup, viewerKey }: { lookup: RoomLookup; viewerKey: string }) {
+  const [state, setState] = useState<{ ok: boolean; error: RpcError | null; tick: number } | null>(null)
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    let alive = true
+    api.joinAsViewer(lookup.code, viewerKey).then(
+      () => alive && setState({ ok: true, error: null, tick }),
+      (err: unknown) => alive && setState({ ok: false, error: toRpcError(err), tick }),
+    )
+    return () => {
+      alive = false
+    }
+  }, [lookup.code, viewerKey, tick])
+
+  if (!state || state.tick !== tick) return <LoadingScreen message="Conectando a TV…" />
+  if (state.error) return <RoomError code={state.error.code} onRetry={() => setTick((t) => t + 1)} />
+  return <TvScreen roomId={lookup.room_id} lookup={lookup} />
+}
+
+const VIEWER_PRESENCE: PresencePayload = { role: 'viewer', player_id: null, name: 'TV' }
+const HOST_PRESENCE: PresencePayload = { role: 'host', player_id: null, name: 'Organizador (TV)' }
+
+/** Tela acordada (Wake Lock) enquanto a TV está aberta, quando o navegador permite. */
+function useWakeLock() {
+  useEffect(() => {
+    let lock: { release(): Promise<void> } | null = null
+    const nav = navigator as Navigator & { wakeLock?: { request(t: 'screen'): Promise<{ release(): Promise<void> }> } }
+    const request = () => {
+      if (document.visibilityState !== 'visible' || !nav.wakeLock) return
+      nav.wakeLock.request('screen').then(
+        (l) => (lock = l),
+        () => {},
+      )
+    }
+    request()
+    document.addEventListener('visibilitychange', request)
+    return () => {
+      document.removeEventListener('visibilitychange', request)
+      void lock?.release().catch(() => {})
+    }
+  }, [])
+}
+
+/** Esconde o cursor após 3 s e o botão de tela cheia após 5 s sem mexer o mouse. */
+function useIdle() {
+  const [idle, setIdle] = useState<{ cursor: boolean; button: boolean }>({ cursor: false, button: false })
+  useEffect(() => {
+    let t1: ReturnType<typeof setTimeout>
+    let t2: ReturnType<typeof setTimeout>
+    const arm = () => {
+      clearTimeout(t1)
+      clearTimeout(t2)
+      t1 = setTimeout(() => setIdle((s) => ({ ...s, cursor: true })), 3000)
+      t2 = setTimeout(() => setIdle((s) => ({ ...s, button: true })), 5000)
+    }
+    const wake = () => {
+      setIdle({ cursor: false, button: false })
+      arm()
+    }
+    arm()
+    window.addEventListener('pointermove', wake)
+    window.addEventListener('keydown', wake)
+    return () => {
+      clearTimeout(t1)
+      clearTimeout(t2)
+      window.removeEventListener('pointermove', wake)
+      window.removeEventListener('keydown', wake)
+    }
+  }, [])
+  return idle
+}
+
+function TvScreen({ roomId, lookup }: { roomId: string; lookup: RoomLookup }) {
+  const sync = useRoomSync(roomId, { presence: lookup.is_host ? HOST_PRESENCE : VIEWER_PRESENCE })
+  const { snapshot: s } = sync
+  useWakeLock()
+  const idle = useIdle()
+
+  if (sync.fatal) return <RoomError code={sync.fatal.code} />
+  if (!s) {
+    if (sync.lastError) return <RoomError code={sync.lastError.code} onRetry={() => void sync.refresh()} />
+    return <LoadingScreen message="Carregando a sala…" />
+  }
+
+  const fullscreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+    else void document.documentElement.requestFullscreen?.().catch(() => {})
+  }
+
+  return (
+    <div className={`relative flex h-svh flex-col overflow-hidden bg-background ${idle.cursor ? 'cursor-none' : ''}`}>
+      <h1 className="sr-only">Modo TV — {s.room.name}</h1>
+      <TvBody s={s} onlineCount={sync.onlinePlayerIds.size} />
+      <footer className="flex items-center gap-4 border-t bg-card px-6 py-2 text-xl">
+        <StatusPill status={s.room.status} pauseReason={s.room.pause_reason} />
+        <span className="font-bold" data-testid="tv-players">
+          {plural(s.players.filter((p) => p.status === 'active').length, 'jogador', 'jogadores')} ·{' '}
+          {plural(sync.onlinePlayerIds.size, 'conectado', 'conectados')}
+        </span>
+        <span className="flex-1" />
+        {sync.connection !== 'live' && (
+          <span className="font-bold text-gold-foreground">
+            {sync.connection === 'offline' ? 'Sem conexão — os dados podem estar desatualizados' : 'Reconectando…'}
+          </span>
+        )}
+        <ConnectionBadge state={sync.connection} />
+      </footer>
+      {!idle.button && (
+        <Button variant="outline" size="sm" className="absolute top-3 right-3 z-50 opacity-80" onClick={fullscreen}>
+          <MaximizeIcon aria-hidden="true" /> Tela cheia
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function TvBody({ s, onlineCount }: { s: RoomSnapshot; onlineCount: number }) {
+  const room = s.room
+  const drawnList = useMemo(() => drawnNumbers(s.draws), [s.draws])
+  const link = inviteLink(room.code)
+  const active = s.players.filter((p) => p.status === 'active')
+  const bigScreen = useMediaQuery('(min-width: 1600px)')
+
+  const top = (
+    <header className="flex items-center gap-6 border-b px-6 py-3">
+      <Logo size="md" showText={false} />
+      <p className="min-w-0 flex-1 truncate font-display text-4xl font-black">{room.name}</p>
+      {room.status !== 'lobby' && (
+        <>
+          <p className="text-2xl">
+            Entre: <span className="font-mono text-4xl font-black tracking-widest">{room.code}</span>
+          </p>
+          <QrCode value={link} size={96} alt="QR code do convite" />
+        </>
+      )}
+    </header>
+  )
+
+  if (room.status === 'lobby') {
+    return (
+      <>
+        {top}
+        <main className="grid min-h-0 flex-1 grid-cols-2 gap-8 px-10 py-6">
+          <div className="flex flex-col items-center justify-center gap-4">
+            <QrCode value={link} size={320} alt="QR code do convite" />
+            <p className="text-3xl font-bold">Aponte a câmera para entrar</p>
+            <p className="font-mono text-7xl font-black tracking-[0.2em]" data-testid="tv-code">
+              {room.code}
+            </p>
+          </div>
+          <div className="flex min-h-0 flex-col gap-4">
+            <p className="font-display text-4xl font-black">
+              {active.length === 0 ? 'Esperando a família entrar…' : `${plural(active.length, 'jogador', 'jogadores')} na sala`}
+            </p>
+            <ul className="columns-2 gap-6 text-3xl font-bold xl:columns-3">
+              {active.slice(0, 30).map((p) => (
+                <li key={p.id} className="truncate py-1">
+                  🎄 {p.name}
+                </li>
+              ))}
+            </ul>
+            <span className="sr-only">{onlineCount} conectados</span>
+          </div>
+        </main>
+      </>
+    )
+  }
+
+  if (room.status === 'finished') {
+    return (
+      <>
+        {top}
+        <main className="flex min-h-0 flex-1 flex-col items-center gap-6 overflow-hidden px-10 py-6">
+          <p className="font-display text-7xl font-black text-festive">Fim de jogo! Feliz Natal!</p>
+          <div className="grid w-full max-w-6xl grid-cols-2 gap-x-10 gap-y-4">
+            {s.stages.map((st) => {
+              const ws = s.winners.filter((w) => w.stage_id === st.id)
+              return (
+                <div key={st.id} className="flex flex-col gap-1">
+                  <p className="text-3xl font-black">
+                    {st.position}. {st.pattern_name} <span className="font-normal text-muted-foreground">— {st.prize}</span>
+                  </p>
+                  <p className="text-2xl">{ws.length ? ws.map((w) => w.player_name).join(', ') : 'Sem ganhador'}</p>
+                </div>
+              )
+            })}
+          </div>
+        </main>
+      </>
+    )
+  }
+
+  return (
+    <>
+      {top}
+      <main className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] gap-8 px-8 py-4">
+        <div className="flex min-h-0 flex-col items-center justify-center gap-4">
+          <BallDisplay number={room.last_draw_number} seq={room.last_draw_seq} size="xl" className="size-[max(14rem,min(54vh,40vw))]" />
+          <p className="text-4xl font-bold" data-testid="tv-draw-count">
+            Bola {room.last_draw_seq} de 75
+          </p>
+        </div>
+        <div className="flex min-h-0 flex-col justify-center gap-6">
+          <CurrentStage snapshot={s} size="lg" />
+          {drawnList.length > 1 && (
+            <div className="flex items-center gap-4">
+              <p className="text-2xl text-muted-foreground">Últimos:</p>
+              <RecentDraws drawn={drawnList.slice(0, -1)} max={5} />
+            </div>
+          )}
+          <NumberBoard drawn={drawnList} last={room.last_draw_number} size={bigScreen ? 'lg' : 'md'} />
+        </div>
+      </main>
+      {room.status === 'paused' && room.pause_reason === 'manual' && (
+        <p className="bg-accent py-2 text-center text-3xl font-bold">Jogo pausado</p>
+      )}
+      <WinnersOverlay s={s} />
+    </>
+  )
+}
+
+/** Anúncio de ganhadores: banner grande + cartela vencedora, alternando a cada 6 s. */
+function WinnersOverlay({ s }: { s: RoomSnapshot }) {
+  const winners = bannerWinners(s)
+  const [index, setIndex] = useState(0)
+  const count = winners.length
+  const timer = useRef<ReturnType<typeof setInterval> | null>(null)
+  useEffect(() => {
+    if (count <= 1) return
+    timer.current = setInterval(() => setIndex((i) => i + 1), 6000)
+    return () => {
+      if (timer.current) clearInterval(timer.current)
+    }
+  }, [count])
+  const drawn = useMemo(() => new Set(drawnNumbers(s.draws)), [s.draws])
+  if (count === 0 || s.room.status !== 'paused') return null
+  const w = winners[index % count]
+  const v = winnerView(s, w)
+  return (
+    <div className="absolute inset-0 z-40 flex items-center justify-center gap-10 bg-background/92 px-10" data-testid="tv-winner">
+      <div className="flex max-w-2xl flex-1 flex-col items-center gap-4">
+        <WinnerBanner
+          playerName={w.player_name}
+          prize={v.stage?.prize ?? ''}
+          patternName={v.stage?.pattern_name ?? ''}
+          cardNo={w.card_no}
+          tieSize={w.tie_size}
+          size="lg"
+        />
+        <TieLabel w={w} />
+        {count > 1 && (
+          <p className="text-2xl text-muted-foreground">
+            Ganhador {(index % count) + 1} de {count}
+          </p>
+        )}
+      </div>
+      {v.card && (
+        <BingoCard
+          numbers={v.card.numbers}
+          drawn={drawn}
+          winningMask={v.winningMask}
+          cardNo={v.card.card_no}
+          size="lg"
+          className="max-w-lg"
+        />
+      )}
+    </div>
+  )
+}

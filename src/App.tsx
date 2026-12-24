@@ -5,13 +5,15 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { ErrorScreen, LoadingScreen } from '@/components/bingo'
 import { configError, ensureSession, SessionError, SESSION_ERROR_MESSAGES } from '@/lib/supabase'
 import HomePage from '@/pages/HomePage'
-import CreateRoomPage from '@/pages/CreateRoomPage'
 import HostKeyPage from '@/pages/HostKeyPage'
 import RecoverPage from '@/pages/RecoverPage'
 import PlayerPage from '@/pages/PlayerPage'
-import HostPage from '@/pages/HostPage'
-import TvPage from '@/pages/TvPage'
 import NotFoundPage from '@/pages/NotFoundPage'
+
+// Telas do organizador e da TV em pedaços separados (o celular do jogador baixa menos).
+const CreateRoomPage = lazy(() => import('@/pages/CreateRoomPage'))
+const HostPage = lazy(() => import('@/pages/HostPage'))
+const TvPage = lazy(() => import('@/pages/TvPage'))
 
 const Showcase = import.meta.env.DEV ? lazy(() => import('@/components/bingo/Showcase')) : null
 
@@ -84,6 +86,7 @@ export default function App() {
             path="*"
             element={
               <SessionGate>
+                <Suspense fallback={<LoadingScreen message="Carregando…" />}>
                 <Routes>
                   <Route path="/" element={<HomePage />} />
                   <Route path="/criar" element={<CreateRoomPage />} />
@@ -95,6 +98,7 @@ export default function App() {
                   <Route path="/inicio" element={<Navigate to="/" replace />} />
                   <Route path="*" element={<NotFoundPage />} />
                 </Routes>
+                </Suspense>
               </SessionGate>
             }
           />
