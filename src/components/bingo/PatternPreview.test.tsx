@@ -115,7 +115,7 @@ describe('ConnectionBadge / StatusPill', () => {
   })
 
   it('maps every RPC error code', () => {
-    expect(Object.keys(RPC_ERROR_MESSAGES)).toHaveLength(14)
+    expect(Object.keys(RPC_ERROR_MESSAGES)).toHaveLength(15)
     expect(rpcErrorMessage('room_locked')).toMatch(/não aceita novos jogadores/)
     expect(rpcErrorMessage('weird')).toMatch(/Algo deu errado/)
   })

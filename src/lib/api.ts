@@ -33,6 +33,7 @@ export const RPC_ERROR_CODES: readonly RpcErrorCode[] = [
   'no_numbers_left',
   'invalid_key',
   'player_not_found',
+  'limit_reached',
 ]
 
 export class RpcError extends Error {

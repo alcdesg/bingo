@@ -204,6 +204,24 @@ begin
 end;
 $$;
 
+-- Limpa texto digitado: remove caracteres de controle e invisíveis
+-- (zero-width, bidi como U+202E, BOM), converte espaços Unicode (NBSP, U+3000…)
+-- em espaço comum, junta espaços repetidos e apara. Um nome "em branco visual"
+-- vira '' e é rejeitado por quem chama.
+create or replace function private.clean_text(p_text text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select btrim(regexp_replace(
+           regexp_replace(
+             regexp_replace(coalesce(p_text, ''),
+               '[\u0001-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]', '', 'g'),
+             '[\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]', ' ', 'g'),
+           ' {2,}', ' ', 'g'));
+$$;
+
 -- Texto opcional (ausente/null → ''), aparado, com tamanho máximo.
 create or replace function private.cfg_text(p_value jsonb, p_max integer)
 returns text
@@ -220,7 +238,7 @@ begin
   if jsonb_typeof(p_value) <> 'string' then
     raise exception using errcode = 'P0001', message = 'invalid_config';
   end if;
-  v_text := btrim(p_value #>> '{}');
+  v_text := private.clean_text(p_value #>> '{}');
   if char_length(v_text) > p_max then
     raise exception using errcode = 'P0001', message = 'invalid_config';
   end if;
@@ -249,6 +267,10 @@ declare
   v_tie text;
   v_count integer;
 begin
+  -- Configuração legítima tem poucos KB; recusa cargas grandes.
+  if p_config is null or octet_length(p_config::text) > 32768 then
+    raise exception using errcode = 'P0001', message = 'invalid_config';
+  end if;
   if p_config is null or jsonb_typeof(p_config) <> 'object' then
     raise exception using errcode = 'P0001', message = 'invalid_config';
   end if;
@@ -567,6 +589,17 @@ begin
       exit;
     end if;
   end loop;
+
+  -- 75 números sorteados e a sala ainda em jogo (ex.: cota maior que o número de
+  -- jogadores): nada mais pode mudar, então a partida termina.
+  select * into v_room from public.rooms r where r.id = p_room_id;
+  if v_room.status = 'running' and v_room.last_draw_seq >= 75 then
+    update public.rooms
+       set status = 'finished', pause_reason = null, finished_at = now()
+     where id = p_room_id;
+    perform private.audit(p_room_id, p_actor, 'game_finished',
+      jsonb_build_object('reason', 'no_numbers_left', 'draw_seq', v_room.last_draw_seq));
+  end if;
   return v_total;
 end;
 $$;
@@ -584,7 +617,7 @@ set search_path = ''
 as $$
 declare
   v_uid uuid := private.require_uid();
-  v_name text := btrim(coalesce(p_name, ''));
+  v_name text := private.clean_text(p_name);
   v_cfg jsonb;
   v_room_id uuid;
   v_code text;
@@ -594,6 +627,11 @@ declare
 begin
   if char_length(v_name) < 1 or char_length(v_name) > 60 then
     raise exception using errcode = 'P0001', message = 'invalid_name';
+  end if;
+  -- Limite contra abuso: no máximo 30 salas criadas por sessão em 24 h.
+  if (select count(*) from public.rooms r
+       where r.created_by = v_uid and r.created_at > now() - interval '24 hours') >= 30 then
+    raise exception using errcode = 'P0001', message = 'limit_reached';
   end if;
   v_cfg := private.normalize_config(p_config);
 
@@ -783,7 +821,7 @@ set search_path = ''
 as $$
 declare
   v_uid uuid := private.require_uid();
-  v_name text := btrim(coalesce(p_name, ''));
+  v_name text := private.clean_text(p_name);
   v_room public.rooms := private.find_room_by_code(p_code);
   v_player public.players;
   v_player_id uuid;
@@ -806,6 +844,10 @@ begin
     raise exception using errcode = 'P0001', message = 'room_finished';
   elsif v_room.status <> 'lobby' and not v_room.allow_late_join then
     raise exception using errcode = 'P0001', message = 'room_locked';
+  end if;
+
+  if (select count(*) from public.players p where p.room_id = v_room.id) >= 300 then
+    raise exception using errcode = 'P0001', message = 'limit_reached';
   end if;
 
   insert into public.players (room_id, user_id, name)

@@ -42,6 +42,7 @@ export type RpcErrorCode =
   | 'no_numbers_left'
   | 'invalid_key'
   | 'player_not_found'
+  | 'limit_reached'
 
 // ---------- RPC inputs ----------
 export interface StageConfig {

@@ -535,6 +535,7 @@ Fonte única no código: `RPC_ERROR_MESSAGES` em `src/components/bingo/messages.
 | `no_numbers_left` | Todos os 75 números já foram sorteados. | Alert no painel; esconder "Sortear" |
 | `invalid_key` | Chave inválida. Confira se copiou a chave completa. | erro abaixo do Input (Recuperar / TV) |
 | `player_not_found` | Jogador não encontrado. Ele pode ter saído ou sido removido. | toast + refazer snapshot |
+| `limit_reached` | Limite atingido (muitas salas criadas ou sala lotada). Tente mais tarde. | toast |
 | (rede/desconhecido) | Algo deu errado. Verifique sua internet e tente novamente. | toast / `ErrorScreen` |
 
 Outros textos-padrão: "Link copiado!", "Código copiado!", "Chave copiada!",

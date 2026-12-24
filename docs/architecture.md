@@ -107,7 +107,11 @@ Todas exigem `auth.uid()` (sessão anônima serve). Erros são lançados com
 mapeia o código para mensagem em português. Códigos: `not_authenticated`,
 `room_not_found`, `not_host`, `not_member`, `invalid_config`, `invalid_name`,
 `room_locked`, `room_finished`, `player_removed`, `invalid_state`,
-`stale_seq`, `no_numbers_left`, `invalid_key`, `player_not_found`.
+`stale_seq`, `no_numbers_left`, `invalid_key`, `player_not_found`, `limit_reached`
+(limites anti-abuso: 30 salas por sessão em 24 h, 300 jogadores por sala, configuração ≤ 32 KB).
+Nomes e textos passam por `private.clean_text` (remove caracteres invisíveis/controle/bidi e
+normaliza espaços Unicode). Com os 75 números sorteados e a sala ainda em jogo, a partida
+é encerrada automaticamente.
 
 | Função | Quem | Retorno / efeito |
 |---|---|---|
