@@ -182,3 +182,37 @@ jobs:
           done
           echo "::error title=Smoke test failed::$url did not serve the app (title \"$APP_TITLE\" + JS asset) after 20 attempts"
           exit 1
+
+      - name: Check production backend (anonymous auth + RPC grants)
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          SUPABASE_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          base="${SUPABASE_URL%/}"
+          # 1) Anonymous sign-in must be enabled (creates one throwaway anonymous user).
+          auth="$(curl -sS -X POST "$base/auth/v1/signup" -H "apikey: $SUPABASE_KEY" \
+            -H 'Content-Type: application/json' -d '{}' -w '\n%{http_code}')"
+          acode="$(printf '%s' "$auth" | tail -n1)"
+          if [ "$acode" != "200" ]; then
+            echo "::error title=Anonymous sign-in failed::HTTP $acode — enable 'Allow anonymous sign-ins' in Supabase Auth. Body: $(printf '%s' "$auth" | head -n1 | cut -c1-300)"
+            exit 1
+          fi
+          token="$(printf '%s' "$auth" | head -n1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')"
+          # 2) RPCs exist and are callable by an authenticated user: an unknown code must
+          #    raise the application error 'room_not_found' (proves migrations + grants).
+          rpc="$(curl -sS -X POST "$base/rest/v1/rpc/get_room_by_code" -H "apikey: $SUPABASE_KEY" \
+            -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+            -d '{"p_code":"ZZZZZZ"}')"
+          if ! printf '%s' "$rpc" | grep -q 'room_not_found'; then
+            echo "::error title=Backend RPC check failed::expected room_not_found, got: $(printf '%s' "$rpc" | cut -c1-300)"
+            exit 1
+          fi
+          # 3) Tables are not readable without a session.
+          anon="$(curl -sS "$base/rest/v1/rooms?select=id&limit=1" -H "apikey: $SUPABASE_KEY")"
+          if printf '%s' "$anon" | grep -q '"id"'; then
+            echo "::error title=RLS check failed::anonymous request read rooms"
+            exit 1
+          fi
+          echo "OK: anonymous auth enabled, RPC get_room_by_code reachable (room_not_found), rooms not readable without session"
