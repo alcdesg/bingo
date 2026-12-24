@@ -91,6 +91,9 @@ test('full game: create (custom pattern) → 5 players + TV → draws in sync �
 
     const latencies: number[] = []
     let winner: { player_name: string; player_id: string } | null = null
+    // Several players can complete the 1-cell pattern on the same draw (shared B number):
+    // that is a legitimate tie (tie_rule 'all'), so every one of them must see "Você ganhou!".
+    let winnerNames = new Set<string>()
     for (let i = 0; i < 75 && !winner; i++) {
       const shown = await drawUI(host.page)
       const db = await dbDraws(roomId)
@@ -101,7 +104,10 @@ test('full game: create (custom pattern) → 5 players + TV → draws in sync �
           where w.room_id = $1`,
         [roomId],
       )
-      if (w.length) winner = w[0]
+      if (w.length) {
+        winner = w[0]
+        winnerNames = new Set(w.map((x) => x.player_name))
+      }
     }
     expect(winner, 'a winner of the 1-cell custom stage').not.toBeNull()
     await expectCardsMatch(players, names, roomId)
@@ -116,7 +122,7 @@ test('full game: create (custom pattern) → 5 players + TV → draws in sync �
     await expect(host.page.getByTestId('winner-banners')).toContainText(winner!.player_name)
     for (const [i, d] of players.entries()) {
       await expect(d.page.getByTestId('winner-banners')).toContainText(winner!.player_name)
-      if (i === wi) await expect(d.page.getByTestId('you-won')).toHaveText('Você ganhou!')
+      if (winnerNames.has(names[i])) await expect(d.page.getByTestId('you-won')).toHaveText('Você ganhou!')
       else await expect(d.page.getByTestId('you-won')).toHaveCount(0)
     }
     // winning cell highlighted on the winner's own card (top-left = custom mask bit 0)
@@ -133,23 +139,35 @@ test('full game: create (custom pattern) → 5 players + TV → draws in sync �
     await expect(dlg).toHaveCount(0)
 
     // ---- resume (next stage) + more draws ------------------------------------------------
-    await host.page.getByRole('button', { name: 'Continuar' }).click()
-    await expect(host.page.getByRole('button', { name: 'Sortear próximo número' })).toBeVisible()
-    await expect(tv.page.getByTestId('tv-winner')).toHaveCount(0)
-    for (let i = 0; i < 3; i++) {
-      const st = await q<{ status: string }>('select status from public.rooms where id = $1', [roomId])
-      if (st[0].status !== 'running') {
-        await host.page.getByRole('button', { name: /Continuar|Retomar sorteio/ }).click()
-        await expect(host.page.getByRole('button', { name: 'Sortear próximo número' })).toBeVisible()
+    // Resuming activates the next stage and evaluates it at once: if some card already
+    // completes the new pattern, the server legitimately pauses again (stage_won) or, on
+    // the last stage, finishes the game. Keep resuming until the room is running.
+    const roomState = async () =>
+      (await q<{ status: string; version: string }>('select status, version from public.rooms where id = $1', [roomId]))[0]
+    const resumeUntilRunning = async () => {
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const before = await roomState()
+        if (before.status !== 'paused') return before.status
+        await host.page.getByRole('button', { name: /Continuar|Retomar sorteio/ }).first().click()
+        await expect.poll(async () => (await roomState()).version, { timeout: 15_000 }).not.toBe(before.version)
       }
+      return (await roomState()).status
+    }
+    let status = await resumeUntilRunning()
+    for (let i = 0; i < 3 && status === 'running'; i++) {
+      await expect(host.page.getByRole('button', { name: 'Sortear próximo número' })).toBeVisible()
       const shown = await drawUI(host.page)
       await expectConverged(pages, shown)
+      status = await resumeUntilRunning()
     }
+    if (status === 'running') await expect(tv.page.getByTestId('tv-winner')).toHaveCount(0)
     await expectCardsMatch(players, names, roomId)
 
     // ---- finish → summary ----------------------------------------------------------------
-    await host.page.getByRole('button', { name: /^Encerrar( partida)?$/ }).first().click()
-    await host.page.getByRole('dialog').getByRole('button', { name: 'Encerrar partida' }).click()
+    if (status !== 'finished') {
+      await host.page.getByRole('button', { name: /^Encerrar( partida)?$/ }).first().click()
+      await host.page.getByRole('dialog').getByRole('button', { name: 'Encerrar partida' }).click()
+    }
     await expect(host.page.getByText('Partida encerrada')).toBeVisible()
     await expect(host.page.getByTestId('winner-row').first()).toContainText(winner!.player_name)
     for (const d of players) {
