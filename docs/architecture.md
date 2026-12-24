@@ -74,8 +74,10 @@ rooms         id uuid PK, code text UNIQUE (6 chars de ABCDEFGHJKMNPQRSTUVWXYZ23
               allow_late_join bool, auto_pause_on_win bool,
               current_stage_id uuid null, last_draw_seq int (0 = nenhum),
               last_draw_number smallint null,
-              host_key_hash text, viewer_key_hash text,
               created_by uuid, created_at, started_at, finished_at
+private.room_secrets  room_id PK, host_key_hash text, viewer_key_hash text
+              (schema `private`, sem acesso pela API: `rooms` vai para o Realtime e
+              toda coluna dela chega aos membros, então segredos ficam fora dela)
 room_hosts    room_id, user_id, added_at, via ('creator'|'host_key')  PK(room_id,user_id)
 room_viewers  room_id, user_id, added_at                              PK(room_id,user_id)
 players       id uuid PK, room_id, user_id, name text(1..30), status ('active'|'removed'),
@@ -168,7 +170,7 @@ Para a etapa `active`:
 ## 5. Snapshot (`get_room_state`) — ver `src/types/contracts.ts`
 
 Visibilidade: jogador vê **suas** cartelas + cartelas vencedoras; host/TV vêem
-cartelas vencedoras e contagens. Ninguém vê `*_key_hash`.
+cartelas vencedoras e contagens. Ninguém vê `*_key_hash` (estão em `private.room_secrets`).
 
 ## 6. RLS e Realtime
 
