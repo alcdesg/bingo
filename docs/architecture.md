@@ -230,3 +230,37 @@ Aceitamos que a qualidade da rede seja determinante.
 | 04 Frontend | `src/App.tsx`, `src/main.tsx`, `src/pages/**`, `src/lib/**`, `src/hooks/**` |
 | 05 QA | `tests/**`, `e2e/**`, `playwright.config.ts`, `docs/test-report.md` |
 | 06 DevOps | `.github/**`, `.env.example`, `docs/deploy.md`, `README.md` |
+
+## 12. Extensão 25/12/2026 — marcação manual, etapas esgotadas, sons
+
+Migração `20261225000100_marking_stage_fix.sql`.
+
+**Etapa esgotada.** Uma etapa é concluída ao atingir a cota **ou** quando não
+sobra jogador ativo (com cartela) que ainda possa ganhá-la
+(`private.stage_eligible_left = 0`, exigindo ≥ 1 ganhador na etapa). Auditoria
+`stage_completed.reason ∈ {quota_reached, no_eligible_players}`. Se a etapa não
+aceita repetidos e **todos** os jogadores ativos já ganharam alguma etapa, a
+restrição deixa de valer para ela. Motivo: sala 7FZA5T (2 jogadores, cota 3 na
+linha) ficou presa na 1ª etapa até a bola 75.
+
+**Marcação manual** (`rooms.manual_marking`, padrão `false`; `RoomConfig.manual_marking`
+opcional no servidor, obrigatório no cliente).
+- `cards.marked_mask int` (25 bits, bit 12 sempre ligado) guarda as casas que o
+  jogador marcou — **no banco**, nunca no navegador (§7.1).
+- `mark_cell(p_card_id, p_index 0..24, p_marked)` → `MarkCellResult`. Só o dono
+  ativo; sala `manual_marking` em `running`/`paused`; marcar exige número já
+  sorteado (`number_not_drawn`); índice 12 não muda nada; desmarcar nunca tira
+  prêmio. Com a sala `running`, marcar chama `advance` (ganhador na hora; o
+  primeiro a completar leva, como gritar "Bingo!"). A versão da sala só muda se
+  houve ganhador/etapa/status novo; o próprio jogador aplica o `marked_mask`
+  devolvido (estado do banco, não otimista) à sua cartela.
+- Em modo manual a vitória usa `marked_mask & casas_sorteadas`; no automático,
+  nada muda. Snapshot: `room.manual_marking`, `my_cards[].marked_mask`,
+  `winner_cards[].marked_mask`.
+- UI: cartela tocável, sem anel de "último número" (o jogador procura), dica
+  "Falta N" calculada sobre as marcações.
+
+**Sons** (só cliente, Web Audio sintetizado, sem arquivos): bola sorteada,
+ganhador anunciado, fanfarra maior para "Você ganhou!", toque curto ao marcar.
+Liga/desliga na tela (estado em memória, não persiste). TV pede um toque para
+liberar o áudio (política de autoplay).
