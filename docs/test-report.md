@@ -372,7 +372,7 @@ recusado a não membro e sem falsificação de presença/broadcast.
 | 11 | Atualizar a página não perde progresso | ✔ | `e2e/resilience.spec.ts` (jogador e organizador); `no-cache.spec.ts` (recarga sempre busca o banco); `realtime.test.ts` |
 | 12 | Múltiplas salas independentes | ✔ | `e2e/resilience.spec.ts` (2 salas na interface); `concurrency.test.ts` (5 salas × 75 sorteios) |
 | 13 | Testes de concorrência aprovados | ✔ | `concurrency.test.ts` (11/11); `e2e/resilience.spec.ts` (clique duplo/triplo e queda no meio do sorteio → exatamente 1 número) |
-| 14 | Publicado e acessível | pendente (validação em produção pelo Tech Lead) | — (o E2E roda contra o build de produção com base `/bingo/` em `vite preview`) |
+| 14 | Publicado e acessível | **cumprido** (25/12/2026) | Deploy run 51693198948: smoke em produção — `https://alcdesg.github.io/bingo/` HTTP 200 com título + asset JS HTTP 200; login anônimo no Supabase de produção OK; RPC `get_room_by_code` responde `room_not_found`; `rooms` não legível sem sessão. Esquema de produção com checksums idênticos ao banco testado (docs/deploy.md §8.1). Partida completa em produção com aparelhos reais: não automatizada daqui (sandbox sem acesso a `*.github.io`/`*.supabase.co`) |
 
 Regra do dono do produto (§7.1, sem cache de jogo no navegador): ✔ —
 `e2e/no-cache.spec.ts` (3 testes) + `resilience.spec.ts` (offline desabilita ações, sem estado inventado).
