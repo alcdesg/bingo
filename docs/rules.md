@@ -193,7 +193,11 @@ operação que grava o número (ou tudo é gravado junto, ou nada é):
      completaram, ele conta **uma vez só** (vale a cartela de menor número).
    - Quem já ganhou esta etapa não concorre de novo nela.
    - Se a etapa **não permite ganhador repetido** (`allow_repeat_winner` desligado),
-     quem já ganhou **qualquer** etapa da sala não concorre.
+     quem já ganhou **qualquer** etapa da sala não concorre. **Exceção:** se
+     *todos* os jogadores ativos já ganharam alguma etapa, a restrição deixa de
+     valer nessa etapa (senão ela nunca teria ganhador).
+   - Na **marcação manual**, só contam as casas que o jogador **marcou** (e cujo
+     número já saiu); veja a seção 3.1.
 2. **Vagas** = cota da etapa − ganhadores que a etapa já tem.
 3. **Desempate** (quando há mais candidatos do que vagas no mesmo número):
    - **"Todos ganham"** (`all`): todos os candidatos daquele número ganham,
@@ -204,7 +208,10 @@ operação que grava o número (ou tudo é gravado junto, ou nada é):
      completa dos empatados fica no histórico de auditoria.
    - Se os candidatos cabem nas vagas, todos ganham, qualquer que seja a regra.
    - Cada vitória registra quantas pessoas empataram naquele número.
-4. Quando a etapa atinge a cota, ela é **concluída**.
+4. A etapa é **concluída** quando atinge a cota **ou** quando, já tendo pelo
+   menos um ganhador, não sobra nenhum jogador que ainda possa ganhá-la (por
+   exemplo, cota de 3 ganhadores numa sala com 2 jogadores: quando os dois
+   ganham, a etapa termina e a próxima começa).
    - **Com auto-pausa** (`auto_pause_on_win`): o jogo **pausa** sozinho para a
      conferência e entrega dos prêmios (também pausa se houve ganhador mas a cota
      ainda não fechou). Ao **retomar**, se a etapa estiver concluída, a próxima
@@ -214,6 +221,20 @@ operação que grava o número (ou tudo é gravado junto, ou nada é):
      imediatamente.
 5. Quando a última etapa é concluída, a **partida termina**. O organizador também
    pode encerrar a partida a qualquer momento.
+
+### 3.1 Marcação manual (opcional)
+
+Por padrão as cartelas se marcam sozinhas. Com **Marcação manual** ligada na
+configuração da sala, cada jogador toca nos números que saírem para marcá-los:
+
+- Só dá para marcar número que **já saiu**; dá para desmarcar um engano.
+- As marcações ficam gravadas **no servidor**: recarregar a página ou trocar de
+  aparelho não perde nada.
+- Só vale o que foi marcado: quem não marcar não ganha, mesmo que os números
+  tenham saído. Pode marcar um número antigo a qualquer momento da partida.
+- Quem marcar a última casa do padrão **ganha na hora**, como gritar "Bingo!":
+  havendo uma vaga, leva quem completar primeiro.
+- Desmarcar uma casa depois de ganhar não tira o prêmio.
 
 O organizador pode **pausar e retomar** o sorteio quando quiser. Ninguém além
 do organizador sorteia números.
