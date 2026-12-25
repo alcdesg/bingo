@@ -82,9 +82,11 @@ jobs:
     timeout-minutes: 15
     env:
       # Public values (the publishable/anon key is meant to ship in the
-      # browser; access is enforced by RLS). Stored as repository VARIABLES.
-      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
-      VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY }}
+      # browser; access is enforced by RLS). Repository variables (or secrets)
+      # win; the fallback is the production project's PUBLIC URL and
+      # publishable key (never put a sb_secret_/service_role key here).
+      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL || 'https://lbaotlkcmjnqunstxbvr.supabase.co' }}
+      VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY || 'sb_publishable_fvOX_3F-4E7lt8hu5YmUBQ_jHBlPinR' }}
     steps:
       - name: Check production configuration
         shell: bash
@@ -186,8 +188,8 @@ jobs:
       - name: Check production backend (anonymous auth + RPC grants)
         shell: bash
         env:
-          SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
-          SUPABASE_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY }}
+          SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL || 'https://lbaotlkcmjnqunstxbvr.supabase.co' }}
+          SUPABASE_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY || 'sb_publishable_fvOX_3F-4E7lt8hu5YmUBQ_jHBlPinR' }}
         run: |
           set -euo pipefail
           base="${SUPABASE_URL%/}"
