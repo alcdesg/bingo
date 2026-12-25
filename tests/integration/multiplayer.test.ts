@@ -422,13 +422,26 @@ describe('multiplayer: stage rules', () => {
     // resume keeps the same stage active, no re-awarding
     const r2 = await rpc<{ status: string; new_winners: number }>(host, 'resume_game', { p_room_id: room.room_id })
     expect(r2).toMatchObject({ status: 'running', new_winners: 0 })
-    // play to the end: all 5 players eventually win once; the stage never completes
+    // play to the end: all 5 players eventually win once. Quota 50 is never
+    // filled, but since 20261225000100 the stage completes as soon as nobody
+    // else can win it (all 5 won, allow_repeat_winner=false) — the game ends at
+    // that draw instead of running on to ball 75.
     await playGame(host, room.room_id)
     const end = await verifyAllWinners(room.room_id, players[0])
     expect(end.snap.winners).toHaveLength(5)
-    expect(end.snap.draws).toHaveLength(75)
-    // quota never filled, but all 75 numbers are out: the room finished by itself
+    const lastWin = Math.max(...end.snap.winners.map((w) => w.draw_seq))
+    expect(end.snap.draws).toHaveLength(lastWin)
+    expect(end.snap.stages[0].status).toBe('completed')
     expect(end.snap.room.status).toBe('finished')
+    const why = await q<{ action: string; reason: string; seq: number }>(
+      `select action, details ->> 'reason' reason, (details ->> 'draw_seq')::int seq from public.audit_log
+        where room_id = $1 and action in ('stage_completed', 'game_finished') order by id`,
+      [room.room_id],
+    )
+    expect(why).toEqual([
+      { action: 'stage_completed', reason: 'no_eligible_players', seq: lastWin },
+      { action: 'game_finished', reason: 'all_stages_completed', seq: lastWin },
+    ])
     expect(await errCode(host, 'finish_game', { p_room_id: room.room_id })).toBe('room_finished')
   }, 120_000)
 

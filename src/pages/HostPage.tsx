@@ -247,7 +247,10 @@ function HostDashboard({ s, sync, code, onEdit }: { s: RoomSnapshot; sync: RoomS
         <>
           {allDrawn ? (
             <Alert variant="info">
-              <AlertDescription>{rpcErrorMessage('no_numbers_left')}</AlertDescription>
+              <AlertDescription>
+                {rpcErrorMessage('no_numbers_left')}
+                {room.manual_marking && ' Os jogadores ainda podem marcar; encerre a partida quando quiser.'}
+              </AlertDescription>
             </Alert>
           ) : (
             <Button size="xl" className="w-full" disabled={disabled || drawing || busy !== null} onClick={draw}>

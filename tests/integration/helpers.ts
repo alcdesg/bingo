@@ -20,6 +20,7 @@ import { markedMask, matches } from '../../src/engine'
 import type {
   CreateRoomResult,
   DrawResult,
+  MarkCellResult,
   RoomConfig,
   RoomSnapshot,
   StageConfig,
@@ -190,6 +191,7 @@ export function config(overrides: Partial<RoomConfig> = {}): RoomConfig {
     cards_per_player: 1,
     allow_late_join: false,
     auto_pause_on_win: false,
+    manual_marking: false,
     stages: [stage()],
     ...overrides,
   }
@@ -241,7 +243,13 @@ export async function playGame(
 ): Promise<DrawResult[]> {
   const maxDraws = opts.maxDraws ?? 75
   const out: DrawResult[] = []
-  let seq = (await state(host, roomId)).room.last_draw_seq
+  const start = await state(host, roomId)
+  let seq = start.room.last_draw_seq
+  if (start.room.status === 'paused' && opts.resume !== false) {
+    let st: string = start.room.status
+    while (st === 'paused') st = (await rpc<{ status: string }>(host, 'resume_game', { p_room_id: roomId })).status
+    if (st !== 'running') return out
+  }
   while (out.length < maxDraws && seq < 75) {
     const d = await draw(host, roomId, seq)
     out.push(d)
@@ -460,6 +468,18 @@ export async function simulateRoom(roomId: string): Promise<SimulationResult> {
   const stageWinners = new Map<string, Set<string>>(stages.map((s) => [s.id, new Set<string>()]))
   let idx = 0
 
+  // Players that can still win stage `st` (docs/rules.md §3.4 "etapa esgotada").
+  const eligibleLeft = (st: DbStage, repeat: boolean): number => {
+    const won = stageWinners.get(st.id)!
+    let n = 0
+    for (const playerId of byPlayer.keys()) {
+      if (won.has(playerId)) continue
+      if (!repeat && wonAny.has(playerId)) continue
+      n++
+    }
+    return n
+  }
+
   const evaluate = (st: DbStage, seq: number): number => {
     const won = stageWinners.get(st.id)!
     const slots = st.winners_quota - won.size
@@ -467,16 +487,22 @@ export async function simulateRoom(roomId: string): Promise<SimulationResult> {
       res.completedStages.add(st.id)
       return 0
     }
+    // "Quem já ganhou não concorre" is lifted when EVERY active player (with a
+    // card) already won some stage (docs/rules.md §3.1 exception).
+    const repeat = st.allow_repeat_winner || [...byPlayer.keys()].every((id) => wonAny.has(id))
     const drawn = draws.filter((d) => d.seq <= seq).map((d) => d.number)
     const candidates: { player_id: string; card: DbCard }[] = []
     for (const [playerId, list] of byPlayer) {
       if (won.has(playerId)) continue
-      if (!st.allow_repeat_winner && wonAny.has(playerId)) continue
+      if (!repeat && wonAny.has(playerId)) continue
       const card = list.find((c) => matches(markedMask(c.numbers, drawn), st.masks)) // lowest card_no
       if (card) candidates.push({ player_id: playerId, card })
     }
     const n = candidates.length
-    if (n === 0) return 0
+    if (n === 0) {
+      if (won.size > 0 && eligibleLeft(st, repeat) === 0) res.completedStages.add(st.id)
+      return 0
+    }
     if (n > 1) res.ties++
     let chosen: typeof candidates
     let selection: string
@@ -509,7 +535,7 @@ export async function simulateRoom(roomId: string): Promise<SimulationResult> {
       wonAny.add(c.player_id)
       res.expected.set(`${st.id}|${c.player_id}`, { card_id: c.card.id, draw_seq: seq, tie_size: n, selection })
     }
-    if (won.size >= st.winners_quota) res.completedStages.add(st.id)
+    if (won.size >= st.winners_quota || eligibleLeft(st, repeat) === 0) res.completedStages.add(st.id)
     return chosen.length
   }
 
@@ -635,4 +661,96 @@ export async function warmUp(sub: Subscription, mutate: () => Promise<unknown>, 
     if (await waitFor(() => sub.events.length > before, 1500)) return true
   }
   return false
+}
+
+// ---------------------------------------------------------------------------
+// Manual marking + stage timeline (Fase C, 25/12 — migration 20261225000100)
+// ---------------------------------------------------------------------------
+
+/** mark_cell RPC (manual marking). */
+export function markCell(u: User, cardId: string, index: number, marked = true): Promise<MarkCellResult> {
+  return rpc<MarkCellResult>(u, 'mark_cell', { p_card_id: cardId, p_index: index, p_marked: marked })
+}
+
+/** Cards of a room read straight from the DB (verification only). */
+export async function dbCards(roomId: string): Promise<(DbCard & { marked_mask: number })[]> {
+  return q<DbCard & { marked_mask: number }>(
+    'select id, player_id, card_no, numbers, marked_mask from public.cards where room_id = $1 order by card_no',
+    [roomId],
+  )
+}
+
+/** Drawn numbers in order (verification only). */
+export async function dbDraws(roomId: string): Promise<number[]> {
+  const r = await q<{ number: number }>('select number from public.draws where room_id = $1 order by seq', [roomId])
+  return r.map((x) => x.number)
+}
+
+/** First seq (1-based) at which `numbers` completes one of `masks` under `draws`, or null. */
+export function firstMatchSeq(numbers: readonly number[], masks: readonly number[], draws: readonly number[]): number | null {
+  for (let i = 1; i <= draws.length; i++) if (matches(markedMask(numbers, draws.slice(0, i)), masks)) return i
+  return null
+}
+
+/**
+ * Stage timeline invariants, from the stages table and the audit log:
+ *  - stages progress strictly in position order (completed prefix, ≤ 1 active, rest pending);
+ *  - each completed stage has exactly one `stage_completed` audit entry with a valid reason,
+ *    and was activated no earlier than the previous one was completed;
+ *  - every winner was recorded while its stage was active: activation draw_seq ≤ winner
+ *    draw_seq ≤ completion draw_seq, and created_at ≥ activated_at. (winners.created_at is
+ *    clock_timestamp() while stages.completed_at is now() — same transaction — so the upper
+ *    bound is checked by draw_seq only.)
+ */
+export async function stageTimelineProblems(roomId: string): Promise<string[]> {
+  const out: string[] = []
+  const stages = await q<{ id: string; position: number; status: string; activated_at: Date | null; completed_at: Date | null; winners_quota: number }>(
+    'select id, position, status, activated_at, completed_at, winners_quota from public.stages where room_id = $1 order by position',
+    [roomId],
+  )
+  const audit = await q<{ action: string; details: Record<string, unknown> }>(
+    `select action, details from public.audit_log where room_id = $1
+        and action in ('stage_activated', 'stage_completed') order by id`,
+    [roomId],
+  )
+  const winners = await q<{ id: string; stage_id: string; draw_seq: number; created_at: Date }>(
+    'select id, stage_id, draw_seq, created_at from public.winners where room_id = $1',
+    [roomId],
+  )
+  const order = stages.map((s) => `${s.status},`).join('')
+  if (!/^(completed,)*(active,)?(pending,)*$/.test(order)) out.push(`stage statuses out of order: ${order}`)
+  let prevCompletedSeq = 0
+  let prevCompletedAt: Date | null = null
+  for (const s of stages) {
+    const act = audit.filter((a) => a.action === 'stage_activated' && a.details.stage_id === s.id)
+    const comp = audit.filter((a) => a.action === 'stage_completed' && a.details.stage_id === s.id)
+    const actSeq = s.position === 1 ? 0 : act.length === 1 ? Number(act[0].details.draw_seq) : null
+    if (s.status !== 'pending' && actSeq === null) out.push(`stage ${s.position}: ${act.length} stage_activated entries`)
+    if (s.status === 'completed') {
+      if (comp.length !== 1) out.push(`stage ${s.position}: ${comp.length} stage_completed entries`)
+      else if (!['quota_reached', 'no_eligible_players'].includes(String(comp[0].details.reason)))
+        out.push(`stage ${s.position}: stage_completed reason ${String(comp[0].details.reason)}`)
+    } else if (comp.length > 0) out.push(`stage ${s.position} is ${s.status} but has stage_completed audit`)
+    if (actSeq !== null && s.position > 1 && actSeq < prevCompletedSeq) out.push(`stage ${s.position} activated at seq ${actSeq} before previous completed (${prevCompletedSeq})`)
+    if (s.activated_at && prevCompletedAt && s.activated_at < prevCompletedAt) out.push(`stage ${s.position} activated_at before previous completed_at`)
+    const compSeq = comp.length === 1 ? Number(comp[0].details.draw_seq) : Infinity
+    for (const w of winners.filter((x) => x.stage_id === s.id)) {
+      if (s.status === 'pending') out.push(`winner ${w.id} on pending stage ${s.position}`)
+      if (actSeq !== null && w.draw_seq < Math.max(1, actSeq)) out.push(`winner ${w.id} seq ${w.draw_seq} before stage ${s.position} activation seq ${actSeq}`)
+      if (w.draw_seq > compSeq) out.push(`winner ${w.id} seq ${w.draw_seq} after stage ${s.position} completion seq ${compSeq}`)
+      if (s.activated_at && w.created_at < s.activated_at) out.push(`winner ${w.id} created before stage ${s.position} activated_at`)
+    }
+    if (s.status === 'completed') {
+      prevCompletedSeq = compSeq
+      prevCompletedAt = s.completed_at
+    }
+  }
+  return out
+}
+
+/** Nearest-rank percentile of a list of numbers. */
+export function percentile(xs: readonly number[], p: number): number {
+  if (xs.length === 0) return NaN
+  const s = [...xs].sort((a, b) => a - b)
+  return s[Math.min(s.length - 1, Math.max(0, Math.ceil((p / 100) * s.length) - 1))]
 }

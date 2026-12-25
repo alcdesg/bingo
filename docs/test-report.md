@@ -386,3 +386,112 @@ Regra do dono do produto (§7.1, sem cache de jogo no navegador): ✔ —
 - Rede ruim real (latência alta, perda parcial) não foi simulada; só offline total.
 - Os limites (30 salas/24 h) são por sessão anônima: um script que cria sessões
   novas contorna o limite sem CAPTCHA.
+
+## Fase C (25/12) — marcação manual, etapas esgotadas, sons
+
+Escopo: migração `20261225000100_marking_stage_fix.sql` (etapa concluída por
+esgotamento, restrição de repetidos que cai quando todos já ganharam,
+`rooms.manual_marking`, `cards.marked_mask`, `public.mark_cell`) e a interface do
+commit `8d1286c` (modelos rápidos, cartela tocável, sons). Medido em **25/12/2026
+(UTC)** na pilha local. Só resultados reais.
+
+### Arquivos novos / alterados
+
+| Arquivo | Testes | O que cobre |
+|---|---|---|
+| `tests/integration/stages-patterns.test.ts` | 11 | **A** cada padrão paga só o próprio padrão (A1–A3); **B** correção da sala 7FZA5T e casos de borda (B1–B8) |
+| `tests/integration/manual-marking.test.ts` | 12 | **C** `mark_cell`: permissões, estados, entradas, só o marcado vale, marcação vencedora, versão/campainha, persistência, privacidade, concorrência; **D** desempenho; 1 teste `BUG:` |
+| `tests/integration/helpers.ts` | — | `config()` envia `manual_marking:false`; `simulateRoom` implementa as regras novas (esgotamento + restrição que cai); `stageTimelineProblems` (nenhum ganhador fora da etapa ativa, ordem das etapas, 1 auditoria `stage_completed` por etapa com motivo válido); `markCell`, `dbCards`, `dbDraws`, `firstMatchSeq`, `percentile`; `playGame` retoma uma sala que já começa pausada |
+| `e2e/phase-c.spec.ts` | 4 | modelos rápidos + só cartela cheia; marcação manual ponta a ponta; etapa presa pela interface; sons |
+| `e2e/helpers.ts` | — | `createRoomUI({ manual, autoPause })`, `submitCreateUI`, `AUDIO_PROBE` (init script que conta `OscillatorNode.start()` por tarefa) e `soundsPlayed` |
+
+### As 4 falhas pré-existentes (revisadas uma a uma)
+
+| Teste | Veredito | Mudança |
+|---|---|---|
+| concurrency "5 rooms play complete games in parallel" (esperava 75 sorteios) | **Concordo**: etapa final `full` cota 50 > 12 jogadores agora fecha quando os 12 ganham | aceita N ≤ 75 sorteios contíguos e distintos, exige `game_finished` no sorteio N (motivo `all_stages_completed` se N < 75), mantém SQL + simulação |
+| multiplayer "auto-pause … quota is not full" (esperava 75) | **Concordo**: cota 50, 5 jogadores, sem repetidos → fecha quando os 5 ganham | exige 5 ganhadores, sorteios = seq do último ganhador, etapa `completed`, auditoria `stage_completed/no_eligible_players` + `game_finished/all_stages_completed` no mesmo seq |
+| security catálogo (15 RPCs) | **Concordo** | `mark_cell` entrou na lista (16 RPCs; também no teste "anon não chama nenhuma RPC"); `private.stage_eligible_left` verificado **não** executável por anon, authenticated nem PUBLIC, e não exposto em `public` |
+| security colunas de `rooms` no Realtime | **Concordo**: `manual_marking` é um booleano de configuração | coluna adicionada + `typeof === 'boolean'` |
+
+Além disso, `simulateRoom` (verificador independente) foi atualizado para as regras novas; com ele todas as partidas antigas e novas batem com o banco.
+
+### A. Padrões — PASS
+
+- **A1** modelo real `PRESETS['cheia']` ("Só cartela cheia"), 8 jogadores × 6 cartelas (48), sorteio a sorteio: nenhum ganhador enquanto nenhuma cartela está cheia. Medido: 4 cantos completos pela 1ª vez na bola 36, linha na 27, X na 56; **27 sorteios com cantos completos e nenhum prêmio**; 1ª cartela cheia (= ganhador, menor `card_no` do jogador) na bola 63, sala `finished`.
+- **A2** uma sala por padrão (11 do catálogo + personalizado "+"), 6 jogadores × 3 cartelas, cota 50: para cada jogador, `draw_seq` do prêmio = primeiro sorteio em que **aquele** padrão fecha numa cartela dele; completo em `draw_seq` e **incompleto** em `draw_seq − 1`; máscaras no banco = catálogo. Outros padrões fecharam antes sem prêmio (ex.: `full` 58 vezes, `letter_l` 44, `four_corners` 24). Cada sala termina no sorteio do último ganhador (`no_eligible_players`).
+- **A3** 12 partidas mistas (2–5 etapas, todos os padrões, auto-pausa on/off, repetidos on/off, desempate all/random): 113 ganhadores (11 por sorteio de desempate), SQL + simulação + snapshot + linha do tempo sem nenhuma divergência; nenhum ganhador com etapa pendente/fora do intervalo de ativação–conclusão.
+- Conclusão sobre "as quinas pontuaram na cartela cheia": **não reproduz** — nenhuma etapa paga outro padrão.
+
+### B. Etapas esgotadas (7FZA5T) — PASS
+
+- **B1** modelo Natal real (linha cota 3, cantos, X, cheia), 2 jogadores, auto-pausa OFF, 8 partidas: todas jogaram as 4 etapas em ordem e terminaram `finished/all_stages_completed` no sorteio em que a etapa 4 fechou (bolas 74, 72, 73, 72, 69, 74, 75, 73). Etapa 1: 2 ganhadores, `no_eligible_players`; etapas 2–4: `quota_reached`; nas etapas 2–3 (sem repetidos) os ganhadores são jogadores que já ganharam (restrição caiu).
+- **B2** idem com auto-pausa ON e retomadas, 6 partidas (fim nas bolas 68, 71, 73, 59, 72, 72); `auto_paused` ≥ 3 e `game_resumed` = `auto_paused`.
+- **B3** cota 5 > 3 jogadores com desempate `random`: 3 ganhadores `auto`, fecha por esgotamento, etapa 2 ativada no mesmo seq.
+- **B4** desempate `random` real: 6 candidatos para 2 vagas → 2 `tie_random`, auditoria `tie_break` com os 6.
+- **B5** jogador removido no lobby não conta como elegível; remover durante a partida → `invalid_state` (logo "removido no meio da etapa" não é possível pela API).
+- **B6** entrada atrasada: (a) com 1 de 3 vagas preenchida, o atrasado entra e a etapa só fecha com A, B e C (`quota_reached`); (b) A e B fecham a etapa 1 por esgotamento, C entra na pausa → na etapa 2 (sem repetidos) **só C pode ganhar** (ex.: A/B tinham os cantos nas bolas 57/59, C levou na 59). Rodado 3× seguidas, sempre PASS.
+- **B7** etapa com 0 ganhadores nunca fecha por esgotamento (sala sem jogadores vai até a bola 75, `no_numbers_left`).
+- **B8** A ganha a etapa 1; etapa 2 cota 3 sem repetidos → só B pode, B ganha e a etapa fecha com 1 ganhador (`no_eligible_players`); A **não** é readmitido (ver observação O2).
+
+### C. Marcação manual — PASS (1 BUG)
+
+- Permissões: outro jogador, organizador, TV, não membro e cartela inexistente → `not_member`; anon → `42501`; nenhuma escrita. Lobby e sala automática → `invalid_state` (máscara intacta, sala automática continua ganhando sozinha e termina com todas as máscaras = 4096); pausada → permitido; encerrada → `room_finished`.
+- Entradas: número não sorteado → `number_not_drawn`; índice −1/25/100/null e `p_marked` null → `invalid_state`; índice 12 não muda nada (nem desmarca); desmarcar funciona; marcar 2× (sequencial e em paralelo) é idempotente; UPDATE direto em `cards` pela API é recusado.
+- Só o marcado vale: 75 bolas, 4 jogadores × 2 cartelas, ninguém marca → 0 ganhadores (todas as cartelas estavam cheias pelos sorteios).
+- Marcação vencedora: 3 cantos → `new_winners 0`, `version` inalterada, **nenhuma campainha** em 1,5 s; 4º canto → `new_winners 1`, versão sobe, ganhador gravado no seq atual, sala `paused/stage_won`, campainha no outro jogador em **360 ms**; snapshot do outro mostra `winner_cards[].marked_mask`; desmarcar depois mantém o prêmio; recarregar (nova sessão restaurada) devolve as marcações do banco. Quem não marcou não ganha, mesmo com os cantos sorteados.
+- Privacidade: outro jogador e TV não leem `marked_mask` alheio (tabela e snapshot); o organizador lê todas as cartelas (por desenho, RLS "dono OU organizador OU vencedora").
+- Pausa: marcações feitas com a sala pausada não são avaliadas na hora; ao retomar entram juntas e a regra de desempate vale (all: 2 ganham com `tie_size 2`; random: 1 `tie_random`).
+- Concorrência: 5 salas, 4 jogadores completando os cantos na mesma bola e marcando em paralelo → exatamente a cota (1/2/1/2/3) de ganhadores, sem duplicados, todas as chamadas concluídas (sem deadlock), quem recebeu `new_winners>0` = quem ganhou. Toque duplo vencedor → 1 ganhador. Organizador sorteando a partida inteira enquanto 10 jogadores marcam tudo em paralelo: 437 marcações, 6 ganhadores, só erros `room_finished` (14, depois do fim), máscara ∩ sorteados de cada ganhador completa o padrão, cota respeitada.
+
+### D. Desempenho — PASS
+
+30 jogadores × 2 cartelas, cada um com 1 `mark_cell` por bola, sorteio da bola seguinte em paralelo com as marcações, partida inteira (modelo Natal, manual):
+
+| Execução | Bolas | `mark_cell` p50 / p95 / máx | `draw_next` p50 / p95 / máx |
+|---|---|---|---|
+| suíte do arquivo | 70 (2100 marcações) | 75,7 / 177,5 / 224,7 ms | 22,6 / 166,4 / 190,1 ms |
+| reexecução | 66 (1980 marcações) | 57,6 / 99,8 / 122,2 ms | 14,8 / 37,0 / 82,3 ms |
+
+### E2E (`e2e/phase-c.spec.ts`) — PASS
+
+1. **Modelo rápido**: desligar "Pausar quando alguém ganhar", ligar "Entrar depois do início", +1 cartela, tocar "Só cartela cheia" → aplica na hora, sem diálogo, 1 etapa, `aria-pressed=true`, "Vai ser jogado: Só cartela cheia (1 etapa)", opções mantidas; no banco só `full` (cota 1) e as opções escolhidas. Partida (1 jogador na tela + 3 pela API, 8 cartelas): nenhum ganhador antes da 1ª cartela cheia; cantos completos sem prêmio em 16/28/33 sorteios e linha em 25/37/35 (3 execuções); fim na 1ª cartela cheia (bolas 67/70/69).
+2. **Marcação manual** (organizador, Lia em Pixel 7, Mel desktop, TV): `data-mode=manual`, dica visível, nenhum carimbo antes de marcar (células sorteadas com `data-drawn`, `data-state=open`, sem anel de último); toque em número não sorteado → toast "Esse número ainda não saiu.", continua `open`, banco 4096; toque em sorteado com a RPC atrasada 1,5 s → `data-pending` e **sem carimbo** até o banco responder, depois `marked`/`aria-pressed=true` e o bit no banco; Mel tinha o número do padrão sorteado e não ganhou; Lia marca → "Você ganhou!" nela, faixa na Mel, no organizador e na TV; desmarcar mantém o prêmio; recarregar mantém as marcações; localStorage/sessionStorage só `sb-*` (sem marcações), sem IndexedDB/Cache/SW.
+3. **Etapa presa**: modelo Natal, auto-pausa off, 2 jogadores → as 4 etapas `completed`, 2 ganhadores na etapa 1, `all_stages_completed` (bolas 74/73/75); o painel mostra a etapa atual do banco após cada sorteio.
+4. **Sons**: TV mostra "Ativar som" até o toque; 1 "plim" por bola em cada aparelho, fanfarra (`my_win`) só no(s) aparelho(s) ganhador(es), jingle nos demais; "Desligar som" silencia (nenhum som na bola seguinte) e "Ligar som" volta; recarregar volta a "Desligar som" (não persiste); nenhum arquivo de áudio baixado.
+
+### Suítes completas (25/12)
+
+| Comando | Resultado |
+|---|---|
+| `npm run test:integration` (2×) | **76 passed, 1 failed** (o `BUG:` abaixo) em 77 — idêntico nas duas, 66 s e 68 s |
+| `npm test` | 179 passed, 35 skipped (paridade SQL sem PG em :5432) |
+| `CI=1 npx playwright test --trace off` (2×) | **27 passed**, 0 flaky (4,9 min e 4,7 min) |
+
+Uma execução intermediária do E2E falhou no teste de sons por um defeito **do próprio teste** (agrupava osciladores por proximidade de 3 ms; com a máquina carregada um som virou 2+4); corrigido agrupando por tarefa síncrona (microtask) e reexecutado.
+
+### Falhas encontradas (Fase C)
+
+**C-BUG-1 (média) — marcação manual: a bola 75 encerra a partida na hora, ninguém consegue marcá-la.**
+Teste: `manual-marking.test.ts › C7 › BUG: manual marking — ball 75 ends the game instantly…` (falha de propósito).
+Reprodução: sala manual, etapa "Cartela cheia", 1 jogador que marca cada número assim que sai; quando o último número que falta na cartela é a 75ª bola, `draw_next` (seq 74→75) devolve `room_status: finished` (`private.advance`: "75 números sorteados e a sala ainda em jogo → fim") e `mark_cell` responde `room_finished`; 0 ganhadores. Na marcação automática essa cartela ganharia na bola 75. Pela mesma regra (dedução do código, não testada à parte), quem ainda não marcou as bolas anteriores perde a chance se o organizador sortear a 75ª rápido. Estimativa combinatória (não medida): com 2 jogadores e 1 cartela cada, ~7–11 % das partidas têm as duas cartelas dependendo da última bola → a "Cesta de Natal" fica sem dono. Reproduzido em 3 de 3 execuções (encontrado na 1ª, 3ª e 4ª sala tentada). Sugestão: na sala manual não encerrar sozinho na bola 75 (deixar o organizador encerrar, ou dar um prazo/encerrar só quando nenhuma etapa puder mais ser ganha).
+
+### Observações (não são falhas; decisão do Tech Lead/dono do produto)
+
+- **O1** Entrada atrasada reativa "quem já ganhou não concorre": se todos já ganharam e alguém entra depois, numa etapa sem repetidos só o atrasado pode ganhar (B6b). Coerente com §3, mas pode surpreender.
+- **O2** Esgotamento usa a regra de repetidos avaliada **antes** do prêmio: A ganhou a etapa 1; na etapa 2 (sem repetidos, cota 3) B ganha e a etapa fecha — A não é readmitido, embora depois do prêmio de B "todos já ganharam" (B8). Vale escrever isso em docs/rules.md §3.
+- **O3** O organizador lê `marked_mask` de todas as cartelas (RLS existente). Ok para conferência; só registrar.
+- **O4** Entrada atrasada não avalia a etapa no `join_room`: o prêmio de quem entra com o padrão pronto sai no sorteio seguinte (pré-existente).
+- **O5** Na sala manual, marcações durante a pausa só contam ao retomar e viram empate entre si (pode ser desejado: "conferência" durante a pausa).
+
+### Critérios desta fase
+
+| Item | Situação |
+|---|---|
+| Cada padrão paga só o próprio padrão (incl. "Só cartela cheia") | ✔ A1–A3, E2E 1 |
+| Sala 7FZA5T não trava mais (com e sem auto-pausa) | ✔ B1, B2, E2E 3 |
+| Casos de borda das etapas | ✔ B3–B8 |
+| Marcação manual (servidor) | ✔ C, exceto **C-BUG-1** |
+| Marcação manual (interface) | ✔ E2E 2 |
+| Sons | ✔ E2E 4 |
+| Desempenho com 30 jogadores marcando | ✔ D (p95 `mark_cell` ≤ 178 ms) |

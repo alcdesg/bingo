@@ -47,6 +47,7 @@ const RPCS: Record<string, Record<string, unknown>> = {
   get_room_state: { p_room_id: '00000000-0000-0000-0000-000000000000' },
   rotate_viewer_key: { p_room_id: '00000000-0000-0000-0000-000000000000' },
   my_rooms: {},
+  mark_cell: { p_card_id: '00000000-0000-0000-0000-000000000000', p_index: 0, p_marked: true },
 }
 
 const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
@@ -222,7 +223,7 @@ describe('security: RLS by role', () => {
     expect(await q(`select version, status, last_draw_seq from public.rooms where id = $1`, [room.room_id])).toEqual(fingerprint)
   })
 
-  it('catalog audit: only SELECT granted, RLS on every table, only the 15 RPCs executable, definer functions pin search_path', async () => {
+  it('catalog audit: only SELECT granted, RLS on every table, only the 16 RPCs executable, definer functions pin search_path', async () => {
     const grants = await q<{ grantee: string; table_name: string; privilege_type: string }>(
       `select grantee, table_name, privilege_type from information_schema.role_table_grants
         where table_schema in ('public', 'private', 'engine') and grantee in ('anon', 'authenticated', 'PUBLIC')`,
@@ -252,6 +253,14 @@ describe('security: RLS by role', () => {
         'private.is_member',
       ].sort(),
     )
+    // 20261225000100: the internal helper must not be callable by API roles
+    const sel = await q<{ anon: boolean; auth: boolean; pub: boolean }>(
+      `select has_function_privilege('anon', 'private.stage_eligible_left(uuid,uuid,boolean)', 'execute') anon,
+              has_function_privilege('authenticated', 'private.stage_eligible_left(uuid,uuid,boolean)', 'execute') auth,
+              exists (select 1 from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                       where p.oid = 'private.stage_eligible_left(uuid,uuid,boolean)'::regprocedure and a.grantee = 0) pub`,
+    )
+    expect(sel).toEqual([{ anon: false, auth: false, pub: false }])
     const definerNoPath = await q(
       `select n.nspname || '.' || p.proname fn from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname in ('public', 'private', 'engine') and p.prosecdef
@@ -286,7 +295,7 @@ describe('security: internal schemas and secrets', () => {
       const s4 = await c.schema('auth').from('users').select('*')
       expect(s4.error).not.toBeNull()
       // internal helpers are not exposed under public either
-      for (const fn of ['evaluate_stage', 'advance', 'create_cards', 'hash_key', 'lock_room', 'is_member']) {
+      for (const fn of ['evaluate_stage', 'advance', 'create_cards', 'hash_key', 'lock_room', 'is_member', 'stage_eligible_left']) {
         const r = await c.rpc(fn, {})
         expect(r.error, `public.${fn}`).not.toBeNull()
       }
@@ -434,9 +443,12 @@ describe('security: no secret ever leaves the server', () => {
     expect(Object.keys(subs[1].events[0].raw).sort()).toEqual(
       [
         'allow_late_join', 'auto_pause_on_win', 'cards_per_player', 'code', 'created_at', 'created_by', 'current_stage_id',
-        'finished_at', 'id', 'last_draw_number', 'last_draw_seq', 'name', 'pause_reason', 'started_at', 'status', 'version',
+        'finished_at', 'id', 'last_draw_number', 'last_draw_seq', 'manual_marking', 'name', 'pause_reason', 'started_at',
+        'status', 'version',
       ].sort(),
     )
+    // the new column (20261225000100) is a plain boolean setting, not a secret
+    expect(typeof subs[1].events[0].raw.manual_marking).toBe('boolean')
     // the raw keys are not even in the host-readable audit log
     const audit = JSON.stringify((await host.client.from('audit_log').select('*').eq('room_id', rm.room_id)).data)
     expect(audit.includes(rm.host_key)).toBe(false)
