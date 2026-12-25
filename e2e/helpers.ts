@@ -65,13 +65,15 @@ export interface UiRoom {
 export async function createRoomUI(
   page: Page,
   name: string,
-  opts: { customFirst?: boolean; lateJoin?: boolean } = {},
+  opts: { customFirst?: boolean; lateJoin?: boolean; manual?: boolean; autoPause?: boolean } = {},
 ): Promise<UiRoom> {
   await page.goto(url('/criar'))
   await page.getByLabel('Nome da sala').fill(name)
   await page.getByRole('button', { name: 'Rápido' }).click()
   await expect(page.locator('[data-testid^="stage-"]')).toHaveCount(2)
   if (opts.lateJoin) await page.getByRole('switch', { name: 'Entrar depois do início' }).click()
+  if (opts.manual) await page.getByRole('switch', { name: 'Marcação manual' }).click()
+  if (opts.autoPause === false) await page.getByRole('switch', { name: 'Pausar quando alguém ganhar' }).click()
   if (opts.customFirst !== false) {
     await page.getByRole('button', { name: 'Adicionar etapa' }).click()
     const st = page.getByTestId('stage-3')
@@ -86,6 +88,11 @@ export async function createRoomUI(
     await page.getByTestId('stage-2').getByRole('button', { name: 'Mover para cima' }).click()
     await expect(page.getByTestId('stage-1')).toContainText('Cantinho')
   }
+  return submitCreateUI(page)
+}
+
+/** From a filled /criar form: "Criar sala" → key screen → panel. */
+export async function submitCreateUI(page: Page): Promise<UiRoom> {
   await page.getByRole('button', { name: 'Criar sala' }).click()
   await page.waitForURL(/#\/sala\/[A-Z0-9]{6}\/chave/, { timeout: 20_000 })
   const code = page.url().match(/sala\/([A-Z0-9]{6})/)![1]
@@ -263,4 +270,57 @@ export async function unusedCode(): Promise<string> {
     const c = Array.from({ length: 6 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('')
     if ((await q('select 1 from public.rooms where code = $1', [c])).length === 0) return c
   }
+}
+
+// ---------------------------------------------------------------------------
+// Sound instrumentation (Fase C): counts Web Audio oscillators per "sound"
+// ---------------------------------------------------------------------------
+
+/**
+ * Init script: wraps AudioContext so every OscillatorNode.start() is recorded
+ * in window.__osc as {b, freq}. Oscillators started in the same synchronous
+ * task (same burst id b) form one sound; src/lib/sound.ts uses 6 oscillators for "draw"
+ * (plim), 7 for "winner", 34 for "my_win" (fanfare) and 1 for mark/unmark.
+ */
+export const AUDIO_PROBE = `(() => {
+  const C = window.AudioContext || window.webkitAudioContext;
+  if (!C) return;
+  window.__osc = [];
+  window.__audioCtx = 0;
+  class Probe extends C {
+    constructor(...a) { super(...a); window.__audioCtx++; }
+    createOscillator() {
+      const o = super.createOscillator();
+      const start = o.start.bind(o);
+      o.start = (...args) => {
+        // one burst = every start() in the same synchronous task (cleared by a microtask)
+        if (window.__burst == null) { window.__burst = (window.__bursts = (window.__bursts || 0) + 1); Promise.resolve().then(() => { window.__burst = null; }); }
+        window.__osc.push({ b: window.__burst, freq: o.frequency.value });
+        return start(...args);
+      };
+      return o;
+    }
+  }
+  window.AudioContext = Probe;
+  if (window.webkitAudioContext) window.webkitAudioContext = Probe;
+})()`
+
+export type SoundName = 'draw' | 'winner' | 'my_win' | 'mark' | 'unmark' | `other(${number})`
+
+/** Sounds played so far on the page (bursts of oscillator starts). */
+export async function soundsPlayed(page: Page): Promise<SoundName[]> {
+  const osc = await page.evaluate(() => (window as unknown as { __osc?: { b: number; freq: number }[] }).__osc ?? [])
+  const bursts: { b: number; freq: number }[][] = []
+  for (const o of osc) {
+    const last = bursts[bursts.length - 1]
+    if (last && last[0].b === o.b) last.push(o)
+    else bursts.push([o])
+  }
+  return bursts.map((b) => {
+    if (b.length === 6) return 'draw'
+    if (b.length === 7) return 'winner'
+    if (b.length === 34) return 'my_win'
+    if (b.length === 1) return b[0].freq > 1000 ? 'mark' : 'unmark'
+    return `other(${b.length})` as SoundName
+  })
 }

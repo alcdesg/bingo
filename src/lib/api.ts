@@ -6,6 +6,7 @@ import type {
   CreateRoomResult,
   DrawResult,
   JoinRoomResult,
+  MarkCellResult,
   MyRoom,
   RoomConfig,
   RoomLookup,
@@ -34,6 +35,7 @@ export const RPC_ERROR_CODES: readonly RpcErrorCode[] = [
   'invalid_key',
   'player_not_found',
   'limit_reached',
+  'number_not_drawn',
 ]
 
 export class RpcError extends Error {
@@ -121,6 +123,9 @@ export const api = {
   pauseGame: (roomId: string) => call<RoomMutationResult>('pause_game', { p_room_id: roomId }),
   resumeGame: (roomId: string) => call<RoomMutationResult>('resume_game', { p_room_id: roomId }),
   finishGame: (roomId: string) => call<RoomMutationResult>('finish_game', { p_room_id: roomId }),
+  /** Marcação manual: marca/desmarca uma casa no banco e devolve o `marked_mask` da cartela. */
+  markCell: (cardId: string, index: number, marked: boolean) =>
+    call<MarkCellResult>('mark_cell', { p_card_id: cardId, p_index: index, p_marked: marked }),
   getRoomState: (roomId: string) => call<RoomSnapshot>('get_room_state', { p_room_id: roomId }),
   myRooms: () => call<MyRoom[]>('my_rooms'),
   rotateViewerKey: (roomId: string) => call<RotateViewerKeyResult>('rotate_viewer_key', { p_room_id: roomId }),

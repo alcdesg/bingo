@@ -43,6 +43,7 @@ export type RpcErrorCode =
   | 'invalid_key'
   | 'player_not_found'
   | 'limit_reached'
+  | 'number_not_drawn'
 
 // ---------- RPC inputs ----------
 export interface StageConfig {
@@ -61,6 +62,8 @@ export interface RoomConfig {
   cards_per_player: number // 1..6
   allow_late_join: boolean
   auto_pause_on_win: boolean
+  /** true → each player taps the drawn numbers on their card; only marked cells count to win. */
+  manual_marking: boolean
   stages: StageConfig[] // 1..20
 }
 
@@ -103,6 +106,15 @@ export interface RotateViewerKeyResult {
 }
 
 /** Return of update_room_config, start_game, pause_game, finish_game (resume_game adds new_winners). */
+/** mark_cell(p_card_id, p_index, p_marked). `version` changes only if a winner/stage/status changed. */
+export interface MarkCellResult {
+  card_id: string
+  /** 25-bit mask of the cells the player marked (bit 12 free always set). DB state. */
+  marked_mask: number
+  version: number
+  new_winners: number
+}
+
 export interface RoomMutationResult {
   room_id: string
   status: RoomStatus
@@ -130,6 +142,7 @@ export interface SnapshotRoom {
   cards_per_player: number
   allow_late_join: boolean
   auto_pause_on_win: boolean
+  manual_marking: boolean
   current_stage_id: string | null
   last_draw_seq: number
   last_draw_number: number | null
@@ -173,6 +186,8 @@ export interface SnapshotCard {
   player_id: string
   /** 25 numbers row-major, index 12 = 0 (free). */
   numbers: number[]
+  /** Cells marked by the player (manual marking; bit 12 always set). Ignored in automatic mode. */
+  marked_mask: number
 }
 
 export interface SnapshotWinner {

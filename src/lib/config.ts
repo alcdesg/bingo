@@ -45,6 +45,36 @@ export const PRESETS: { id: string; label: string; stages: () => StageConfig[] }
   { id: 'cheia', label: 'Só cartela cheia', stages: () => [stage('full', 'Cesta de Natal', 1, true)] },
 ]
 
+function sameStage(a: StageConfig, b: StageConfig): boolean {
+  return (
+    a.pattern_key === b.pattern_key &&
+    a.pattern_name.trim() === b.pattern_name.trim() &&
+    a.prize.trim() === b.prize.trim() &&
+    a.winners_quota === b.winners_quota &&
+    a.allow_repeat_winner === b.allow_repeat_winner &&
+    a.tie_rule === b.tie_rule &&
+    (a.pattern_key !== 'custom' || (a.custom_mask ?? 0) === (b.custom_mask ?? 0))
+  )
+}
+
+/** Modelo rápido cujas etapas são exatamente estas (para mostrar qual está selecionado), ou null. */
+export function matchingPreset(stages: readonly StageConfig[]): string | null {
+  for (const p of PRESETS) {
+    const ps = p.stages()
+    if (ps.length === stages.length && ps.every((st, i) => sameStage(st, stages[i]))) return p.id
+  }
+  return null
+}
+
+/**
+ * Trocar para um modelo pede confirmação só se o organizador editou as etapas
+ * (opções da sala como cartelas, pausa e marcação não contam) e elas não são
+ * mais iguais a nenhum modelo.
+ */
+export function presetNeedsConfirm(stagesEdited: boolean, stages: readonly StageConfig[]): boolean {
+  return stagesEdited && matchingPreset(stages) === null
+}
+
 export interface RoomForm {
   name: string
   config: RoomConfig
@@ -53,7 +83,13 @@ export interface RoomForm {
 export function defaultForm(): RoomForm {
   return {
     name: 'Bingo de Natal',
-    config: { cards_per_player: 1, allow_late_join: false, auto_pause_on_win: true, stages: PRESETS[0].stages() },
+    config: {
+      cards_per_player: 1,
+      allow_late_join: false,
+      auto_pause_on_win: true,
+      manual_marking: false,
+      stages: PRESETS[0].stages(),
+    },
   }
 }
 
@@ -65,6 +101,7 @@ export function formFromSnapshot(s: RoomSnapshot): RoomForm {
       cards_per_player: s.room.cards_per_player,
       allow_late_join: s.room.allow_late_join,
       auto_pause_on_win: s.room.auto_pause_on_win,
+      manual_marking: s.room.manual_marking ?? false,
       stages: s.stages.map((st) => ({
         pattern_key: st.pattern_key,
         pattern_name: st.pattern_name === patternDefaultName(st.pattern_key) ? '' : st.pattern_name,
@@ -118,6 +155,7 @@ export function toRpcConfig(config: RoomConfig): RoomConfig {
     cards_per_player: config.cards_per_player,
     allow_late_join: config.allow_late_join,
     auto_pause_on_win: config.auto_pause_on_win,
+    manual_marking: Boolean(config.manual_marking),
     stages: config.stages.map((st) => ({
       ...st,
       pattern_name: st.pattern_name.trim(),

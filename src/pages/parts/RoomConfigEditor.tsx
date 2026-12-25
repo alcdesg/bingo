@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon, Trash2Icon } from 'lucide-react'
+import { ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import type { PatternKey, StageConfig, TieRule } from '@/types/contracts'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -9,7 +9,17 @@ import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { PatternEditor, PatternPreview } from '@/components/bingo'
 import { PATTERN_KEYS, patternDefaultName, stageMasks } from '@/engine'
-import { MAX_CARDS, MAX_QUOTA, MAX_STAGES, PRESETS, stage, type FormErrors, type RoomForm } from '@/lib/config'
+import {
+  MAX_CARDS,
+  MAX_QUOTA,
+  MAX_STAGES,
+  PRESETS,
+  matchingPreset,
+  presetNeedsConfirm,
+  stage,
+  type FormErrors,
+  type RoomForm,
+} from '@/lib/config'
 import { cn } from '@/lib/utils'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Stepper } from './Stepper'
@@ -254,21 +264,24 @@ export function RoomConfigEditor({
   disabled?: boolean
 }) {
   const [expanded, setExpanded] = useState<number | null>(null)
-  const [touched, setTouched] = useState(false)
+  // Só edições nas ETAPAS contam: mudar cartelas, pausa ou marcação não pode
+  // fazer o modelo rápido pedir confirmação (nem deixar de ser aplicado).
+  const [stagesEdited, setStagesEdited] = useState(false)
   const [presetAsk, setPresetAsk] = useState<string | null>(null)
   const { config } = value
+  const selectedPreset = matchingPreset(config.stages)
 
-  const set = (patch: Partial<RoomForm['config']>) => {
-    setTouched(true)
-    onChange({ ...value, config: { ...config, ...patch } })
+  const set = (patch: Partial<RoomForm['config']>) => onChange({ ...value, config: { ...config, ...patch } })
+  const setStages = (stages: StageConfig[]) => {
+    setStagesEdited(true)
+    set({ stages })
   }
-  const setStages = (stages: StageConfig[]) => set({ stages })
   const applyPreset = (id: string) => {
     const p = PRESETS.find((x) => x.id === id)
     if (!p) return
     setExpanded(null)
     onChange({ ...value, config: { ...config, stages: p.stages() } })
-    setTouched(false)
+    setStagesEdited(false)
     setPresetAsk(null)
   }
 
@@ -317,6 +330,14 @@ export function RoomConfigEditor({
             disabled={disabled}
             onChange={(v) => set({ auto_pause_on_win: v })}
           />
+          <ToggleRow
+            id="manual-marking"
+            label="Marcação manual"
+            help="Cada jogador toca nos números que saírem para marcar. Só vale o que for marcado."
+            checked={config.manual_marking}
+            disabled={disabled}
+            onChange={(v) => set({ manual_marking: v })}
+          />
         </CardContent>
       </Card>
 
@@ -325,20 +346,37 @@ export function RoomConfigEditor({
           Etapas (na ordem do jogo)
         </h2>
         <div className="flex flex-col gap-1.5">
-          <p className="text-sm text-muted-foreground">Modelos rápidos:</p>
-          <div className="flex flex-wrap gap-2">
-            {PRESETS.map((p) => (
-              <Button
-                key={p.id}
-                variant="outline"
-                size="sm"
-                disabled={disabled}
-                onClick={() => (touched ? setPresetAsk(p.id) : applyPreset(p.id))}
-              >
-                {p.label}
-              </Button>
-            ))}
+          <p className="text-sm text-muted-foreground" id="presets-label">
+            Modelos rápidos:
+          </p>
+          <div className="flex flex-wrap gap-2" role="group" aria-labelledby="presets-label" data-testid="presets">
+            {PRESETS.map((p) => {
+              const selected = selectedPreset === p.id
+              return (
+                <Button
+                  key={p.id}
+                  variant={selected ? 'default' : 'outline'}
+                  size="sm"
+                  aria-pressed={selected}
+                  data-preset={p.id}
+                  disabled={disabled}
+                  onClick={() => {
+                    if (selected) return
+                    if (presetNeedsConfirm(stagesEdited, config.stages)) setPresetAsk(p.id)
+                    else applyPreset(p.id)
+                  }}
+                >
+                  {selected && <CheckIcon aria-hidden="true" />}
+                  {p.label}
+                </Button>
+              )
+            })}
           </div>
+          <p className="text-sm font-bold" data-testid="preset-current" aria-live="polite">
+            {selectedPreset
+              ? `Vai ser jogado: ${PRESETS.find((p) => p.id === selectedPreset)?.label} (${config.stages.length} ${config.stages.length === 1 ? 'etapa' : 'etapas'})`
+              : `Etapas personalizadas (${config.stages.length} ${config.stages.length === 1 ? 'etapa' : 'etapas'})`}
+          </p>
         </div>
         {errors?.general && <p className="text-sm font-bold text-destructive">{errors.general}</p>}
         {config.stages.map((st, i) => (

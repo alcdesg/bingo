@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { LayoutGridIcon, PauseIcon, SparklesIcon } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { HandIcon, LayoutGridIcon, PauseIcon, SparklesIcon } from 'lucide-react'
+import { toast } from 'sonner'
 import { Link, useParams } from 'react-router-dom'
 import type { RoomLookup } from '@/types/contracts'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -16,16 +17,28 @@ import {
   Logo,
   NumberBoard,
   RecentDraws,
+  SoundToggle,
   StatusPill,
   rpcErrorMessage,
 } from '@/components/bingo'
 import { api, errorCode, type ApiErrorCode } from '@/lib/api'
 import { normalizeCode } from '@/lib/code'
-import { bannerWinners, cardViews, currentStage, drawnNumbers, playerExcludedFromStage, plural } from '@/lib/game'
+import {
+  bannerWinners,
+  canMarkCells,
+  cardViews,
+  currentStage,
+  drawnNumbers,
+  isManual,
+  playerExcludedFromStage,
+  plural,
+} from '@/lib/game'
+import { playSound } from '@/lib/sound'
 import { useOnline } from '@/hooks/useOnline'
 import { useReconnectToast } from '@/hooks/useReconnectToast'
 import { useRoomLookup } from '@/hooks/useRoomLookup'
-import { useRoomSync } from '@/hooks/useRoomSync'
+import { useRoomSync, type RoomSync } from '@/hooks/useRoomSync'
+import { useRoomSounds } from '@/hooks/useSound'
 import type { PresencePayload } from '@/lib/roomChannel'
 import { CurrentStage } from './parts/CurrentStage'
 import { RoomError } from './parts/RoomError'
@@ -136,11 +149,58 @@ function JoinForm({ lookup, onJoined }: { lookup: RoomLookup; onJoined: (roomId:
   )
 }
 
+/**
+ * Marcação manual: toca → RPC mark_cell → aplica o marked_mask devolvido pelo
+ * banco. Enquanto a RPC não volta, a casa fica "aguardando" (sem UI otimista)
+ * e novos toques nela são ignorados.
+ */
+function useCellMarking(sync: RoomSync) {
+  const [pending, setPending] = useState<ReadonlyMap<string, number>>(new Map())
+  const pendingRef = useRef(new Map<string, number>())
+  const { applyMarkResult, refresh } = sync
+
+  const update = (cardId: string, fn: (mask: number) => number) => {
+    const next = new Map(pendingRef.current)
+    const m = fn(next.get(cardId) ?? 0)
+    if (m) next.set(cardId, m)
+    else next.delete(cardId)
+    pendingRef.current = next
+    setPending(next)
+  }
+
+  const toggle = useCallback(
+    async (cardId: string, index: number, marked: boolean) => {
+      const bit = 1 << index
+      if ((pendingRef.current.get(cardId) ?? 0) & bit) return
+      update(cardId, (m) => m | bit)
+      try {
+        const res = await api.markCell(cardId, index, marked)
+        applyMarkResult(res)
+        playSound(marked ? 'mark' : 'unmark')
+      } catch (err) {
+        const c = errorCode(err)
+        if (c === 'number_not_drawn') {
+          toast(rpcErrorMessage(c), { id: 'number-not-drawn', duration: 2500 })
+        } else {
+          toast.error(rpcErrorMessage(c), { id: 'mark-error' })
+          if (c !== 'network') void refresh()
+        }
+      } finally {
+        update(cardId, (m) => m & ~bit)
+      }
+    },
+    [applyMarkResult, refresh],
+  )
+  return { pending, toggle }
+}
+
 function PlayerGame({ roomId, code }: { roomId: string; code: string }) {
   const [presence, setPresence] = useState<PresencePayload | null>(null)
   const sync = useRoomSync(roomId, { presence })
   const { snapshot: s, connection, stale } = sync
   useReconnectToast(connection)
+  useRoomSounds(s, s?.me.player_id ?? null)
+  const marking = useCellMarking(sync)
 
   const me = s?.players.find((p) => p.id === s.me.player_id) ?? null
   const meId = me?.id ?? null
@@ -178,11 +238,24 @@ function PlayerGame({ roomId, code }: { roomId: string; code: string }) {
     !s.winners.some((w) => w.stage_id === stage.id && w.player_id === s.me.player_id)
   const playing = room.status === 'running' || room.status === 'paused'
   const activePlayers = s.players.filter((p) => p.status === 'active').length
+  const manual = isManual(s)
+  const tappable = canMarkCells(s)
 
   const cards = (
     <section aria-label={views.length > 1 ? 'Suas cartelas' : 'Sua cartela'} className="flex flex-col gap-2">
       {room.status === 'lobby' && (
         <h2 className="font-display text-xl font-extrabold">{views.length > 1 ? 'Suas cartelas' : 'Sua cartela'}</h2>
+      )}
+      {manual && room.status !== 'finished' && (
+        <p
+          className="flex items-center justify-center gap-2 text-center text-sm font-bold text-muted-foreground"
+          data-testid="manual-hint"
+        >
+          <HandIcon aria-hidden="true" className="size-4" />
+          {room.status === 'lobby'
+            ? 'Nesta partida você marca: toque nos números sorteados na sua cartela.'
+            : 'Toque nos números sorteados para marcar.'}
+        </p>
       )}
       <div
         className={
@@ -197,13 +270,17 @@ function PlayerGame({ roomId, code }: { roomId: string; code: string }) {
             <BingoCard
               numbers={v.card.numbers}
               drawn={drawn}
-              lastNumber={room.last_draw_number}
+              lastNumber={manual ? null : room.last_draw_number}
               hintMask={v.hintMask}
               missing={v.missing}
               winningMask={v.winningMask}
               cardNo={v.card.card_no}
               size="md"
               className="mx-auto"
+              markedMask={v.marks}
+              onCellToggle={tappable ? (i, marked) => void marking.toggle(v.card.id, i, marked) : undefined}
+              pendingMask={marking.pending.get(v.card.id) ?? 0}
+              interactionDisabled={sync.actionsDisabled}
             />
           </div>
         ))}
@@ -217,7 +294,7 @@ function PlayerGame({ roomId, code }: { roomId: string; code: string }) {
   return (
     <div className="flex min-h-svh flex-col" aria-busy={stale || undefined}>
       <div className="sticky top-0 z-30">
-        <RoomHeader room={room} connection={connection} className="static" />
+        <RoomHeader room={room} connection={connection} className="static" right={<SoundToggle />} />
         {playing && (
           <div className="border-b bg-background/95 backdrop-blur">
             <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-2">

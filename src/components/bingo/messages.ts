@@ -34,6 +34,7 @@ export const RPC_ERROR_MESSAGES: Record<RpcErrorCode, string> = {
   invalid_key: 'Chave inválida. Confira se copiou a chave completa.',
   player_not_found: 'Jogador não encontrado. Ele pode ter saído ou sido removido.',
   limit_reached: 'Limite atingido (muitas salas criadas ou sala lotada). Tente mais tarde.',
+  number_not_drawn: 'Esse número ainda não saiu.',
 }
 
 export const GENERIC_ERROR_MESSAGE = 'Algo deu errado. Verifique sua internet e tente novamente.'

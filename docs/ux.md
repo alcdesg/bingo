@@ -206,6 +206,14 @@ principal. Cada etapa é um `Card` compacto e expansível.
   etapa; botão principal desabilitado enquanto a máscara for 0 ("Selecione pelo
   menos 1 casa.").
 - Nome da etapa: opcional, `Input` "Nome (opcional)" com placeholder = nome do padrão.
+- **Marcação manual** (`manual_marking`, padrão desligado): `Switch` "Marcação
+  manual" — "Cada jogador toca nos números que saírem para marcar. Só vale o que
+  for marcado." (§5.7.1).
+- **Modelos rápidos**: o modelo cujas etapas são iguais às atuais aparece
+  selecionado (`variant="default"` + ✓ + `aria-pressed="true"`), com a linha
+  "Vai ser jogado: <modelo> (N etapas)" ou "Etapas personalizadas (N etapas)".
+  Só edições nas **etapas** pedem confirmação ("Trocar as etapas?"); mexer em
+  cartelas, entrada tardia, pausa ou marcação nunca bloqueia o modelo.
 - **Presets** (sugestão de conteúdo):
   - *Clássico*: Uma linha (1) → Quatro cantos (1) → Letra X (1) → Cartela cheia (1).
   - *Rápido*: Uma linha (3 ganhadores) → Cartela cheia (1).
@@ -378,8 +386,9 @@ ser desfeito." / `[Cancelar]` `[Encerrar partida]` (destructive).
 └──────────────────────────────┘
 ```
 
-- A cartela **se marca sozinha**; não há toque para marcar (evita erro e trapaça;
-  o servidor é quem decide). Toque numa célula não faz nada.
+- Modo automático (padrão): a cartela **se marca sozinha**; não há toque para
+  marcar (o servidor é quem decide). Toque numa célula não faz nada. Com
+  marcação manual ligada, ver §5.7.1.
 - `missing === 1` → "Falta 1!" pulsando (cranberry) — também anunciado por
   `aria-live`. `missing === 0` em etapa ainda ativa = aguardando conferência do
   servidor (aparece no próximo snapshot como ganhador).
@@ -388,6 +397,33 @@ ser desfeito." / `[Cancelar]` `[Encerrar partida]` (destructive).
   próprio jogador → título "Você ganhou!" e a cartela vencedora recebe `winningMask`.
 - Quem já ganhou e a próxima etapa não aceita repetidos: Badge "Você já ganhou — boa
   sorte para os outros!" (a cartela continua marcando).
+
+### 5.7.1 Marcação manual (sala com `manual_marking`)
+
+- A cartela **não** se marca sozinha: cada casa é um botão grande
+  (`aria-pressed`, rótulo "B 7, marcado/não marcado"); tocar marca, tocar de novo
+  desmarca. Linha de ajuda acima da cartela: "Toque nos números sorteados para
+  marcar." (no lobby: "Nesta partida você marca: …").
+- Sem UI otimista: a casa tocada mostra um anel tracejado girando ("aguardando
+  confirmação") até o banco responder; só então o carimbo aparece. Toques na
+  mesma casa enquanto aguarda são ignorados.
+- Número que ainda não saiu: toast curto "Esse número ainda não saiu." e nada muda.
+- Sem anel/selo "último" na cartela (o jogador procura o número; a bola grande
+  continua mostrando). "Falta N" e a dica contam só as casas marcadas.
+- Só vale o que foi marcado: o primeiro a completar o padrão marcando leva
+  (como gritar "Bingo!"). Desmarcar depois não tira prêmio.
+- Lobby e partida encerrada: cartela só de leitura. Sem conexão: casas desabilitadas.
+- Painel e TV mostram a cartela vencedora com as casas que o jogador marcou.
+
+### 5.7.2 Sons
+
+Sintetizados no aparelho (Web Audio, sem arquivos): "plim" a cada bola nova,
+jingle curto quando alguém ganha, **fanfarra maior** no aparelho de quem ganhou
+("Você ganhou!") e um toque curtinho ao marcar. No máximo um som por atualização
+(reconectar não dispara uma rajada) e nenhum ao abrir a tela. Botão
+`Volume2`/`VolumeX` ("Desligar som"/"Ligar som") no cabeçalho do jogador e do
+painel e no rodapé da TV — só em memória (não é salvo). Na TV, enquanto o
+navegador não liberar o áudio, aparece o botão "Ativar som".
 
 ### 5.8 Modo TV (`/#/sala/:code/tv?k=`)
 
@@ -536,6 +572,7 @@ Fonte única no código: `RPC_ERROR_MESSAGES` em `src/components/bingo/messages.
 | `invalid_key` | Chave inválida. Confira se copiou a chave completa. | erro abaixo do Input (Recuperar / TV) |
 | `player_not_found` | Jogador não encontrado. Ele pode ter saído ou sido removido. | toast + refazer snapshot |
 | `limit_reached` | Limite atingido (muitas salas criadas ou sala lotada). Tente mais tarde. | toast |
+| `number_not_drawn` | Esse número ainda não saiu. | toast curto (marcação manual); a casa continua desmarcada |
 | (rede/desconhecido) | Algo deu errado. Verifique sua internet e tente novamente. | toast / `ErrorScreen` |
 
 Outros textos-padrão: "Link copiado!", "Código copiado!", "Chave copiada!",

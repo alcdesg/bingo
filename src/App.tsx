@@ -4,6 +4,7 @@ import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ErrorScreen, LoadingScreen } from '@/components/bingo'
 import { configError, ensureSession, SessionError, SESSION_ERROR_MESSAGES } from '@/lib/supabase'
+import { installAudioUnlock } from '@/lib/sound'
 import HomePage from '@/pages/HomePage'
 import HostKeyPage from '@/pages/HostKeyPage'
 import RecoverPage from '@/pages/RecoverPage'
@@ -55,6 +56,8 @@ function SessionGate({ children }: { children: ReactNode }) {
 }
 
 export default function App() {
+  // O primeiro toque em qualquer tela (ex.: "Entrar no bingo") já libera o som.
+  useEffect(() => installAudioUnlock(), [])
   if (configError) {
     return (
       <ErrorScreen

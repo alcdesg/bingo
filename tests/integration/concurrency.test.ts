@@ -399,14 +399,29 @@ describe('concurrency: isolation', () => {
     await Promise.all(rooms.map((r) => joinAll(r.code, players)))
     await Promise.all(rooms.map((r) => rpc(r.host, 'start_game', { p_room_id: r.room_id })))
     const t0 = Date.now()
-    await Promise.all(rooms.map((r) => playGame(r.host, r.room_id)))
-    console.info(`[metrics] 5 parallel rooms × 75 draws: ${Date.now() - t0} ms`)
+    const games = await Promise.all(rooms.map((r) => playGame(r.host, r.room_id)))
+    console.info(`[metrics] 5 parallel rooms, complete games (${games.map((g) => g.length).join('/')} draws): ${Date.now() - t0} ms`)
 
     const seqs: string[] = []
     for (const r of rooms) {
       const d = await q<{ seq: number; number: number }>('select seq, number from public.draws where room_id = $1 order by seq', [r.room_id])
-      expect(d.map((x) => x.seq)).toEqual(Array.from({ length: 75 }, (_, i) => i + 1))
-      expect(new Set(d.map((x) => x.number)).size).toBe(75)
+      // Since 20261225000100 the last stage (full, quota 50 > 12 players) is
+      // completed as soon as all 12 players won it, so a game may end before
+      // ball 75; it must end exactly at the draw that completed the last stage.
+      const n = d.length
+      expect(n).toBeGreaterThanOrEqual(24)
+      expect(n).toBeLessThanOrEqual(75)
+      expect(d.map((x) => x.seq)).toEqual(Array.from({ length: n }, (_, i) => i + 1))
+      expect(new Set(d.map((x) => x.number)).size).toBe(n)
+      const fin = await q<{ status: string; reason: string; seq: number }>(
+        `select r.status, a.details ->> 'reason' reason, (a.details ->> 'draw_seq')::int seq
+           from public.rooms r join public.audit_log a on a.room_id = r.id and a.action = 'game_finished'
+          where r.id = $1`,
+        [r.room_id],
+      )
+      expect(fin).toHaveLength(1)
+      expect(fin[0]).toMatchObject({ status: 'finished', seq: n })
+      if (n < 75) expect(fin[0].reason).toBe('all_stages_completed')
       seqs.push(d.map((x) => x.number).join(','))
       expect(await sqlInvalidWinners(r.room_id)).toEqual([])
       expect(await simulationMismatches(r.room_id, await simulateRoom(r.room_id))).toEqual([])

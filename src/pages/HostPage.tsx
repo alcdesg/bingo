@@ -16,7 +16,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { BallDisplay, LoadingScreen, NumberBoard, RecentDraws, rpcErrorMessage } from '@/components/bingo'
+import { BallDisplay, LoadingScreen, NumberBoard, RecentDraws, SoundToggle, rpcErrorMessage } from '@/components/bingo'
 import { api, errorCode } from '@/lib/api'
 import { normalizeCode, tvLink } from '@/lib/code'
 import { formFromSnapshot, hasErrors, toRpcConfig, validateForm, type FormErrors, type RoomForm } from '@/lib/config'
@@ -29,6 +29,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useReconnectToast } from '@/hooks/useReconnectToast'
 import { useRoomLookup } from '@/hooks/useRoomLookup'
 import { useRoomSync, type RoomSync } from '@/hooks/useRoomSync'
+import { useRoomSounds } from '@/hooks/useSound'
 import { ClaimHostForm } from './parts/ClaimHostForm'
 import { ConfirmDialog } from './parts/ConfirmDialog'
 import { CurrentStage } from './parts/CurrentStage'
@@ -94,6 +95,7 @@ function HostPanel({ roomId, code }: { roomId: string; code: string }) {
   const sync = useRoomSync(roomId, { presence: HOST_PRESENCE })
   const { snapshot: s, connection } = sync
   useReconnectToast(connection)
+  useRoomSounds(s, null)
   const [editing, setEditing] = useState<RoomForm | null>(null)
 
   if (sync.fatal) return <RoomError code={sync.fatal.code} />
@@ -245,7 +247,10 @@ function HostDashboard({ s, sync, code, onEdit }: { s: RoomSnapshot; sync: RoomS
         <>
           {allDrawn ? (
             <Alert variant="info">
-              <AlertDescription>{rpcErrorMessage('no_numbers_left')}</AlertDescription>
+              <AlertDescription>
+                {rpcErrorMessage('no_numbers_left')}
+                {room.manual_marking && ' Os jogadores ainda podem marcar; encerre a partida quando quiser.'}
+              </AlertDescription>
             </Alert>
           ) : (
             <Button size="xl" className="w-full" disabled={disabled || drawing || busy !== null} onClick={draw}>
@@ -375,13 +380,16 @@ function HostDashboard({ s, sync, code, onEdit }: { s: RoomSnapshot; sync: RoomS
       connection={sync.connection}
       showCode
       right={
-        viewerKey && desktop ? (
-          <Button asChild variant="outline" size="sm">
-            <a href={tvLink(code, viewerKey)} target="_blank" rel="noreferrer">
-              <MonitorIcon aria-hidden="true" /> TV ↗
-            </a>
-          </Button>
-        ) : null
+        <>
+          <SoundToggle />
+          {viewerKey && desktop ? (
+            <Button asChild variant="outline" size="sm">
+              <a href={tvLink(code, viewerKey)} target="_blank" rel="noreferrer">
+                <MonitorIcon aria-hidden="true" /> TV ↗
+              </a>
+            </Button>
+          ) : null}
+        </>
       }
     />
   )
