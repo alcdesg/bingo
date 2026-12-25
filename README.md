@@ -8,7 +8,7 @@ marcam sozinhas e o servidor valida os ganhadores.
 ## Links
 
 - Repositório: <https://github.com/alcdesg/bingo>
-- Aplicativo: <https://alcdesg.github.io/bingo/> *(após a primeira publicação)*
+- Aplicativo: <https://alcdesg.github.io/bingo/>
 
 ## Funcionalidades
 
@@ -81,17 +81,21 @@ IP do computador (o `VITE_SUPABASE_URL` também precisa apontar para esse IP).
 
 ## Como jogar (resumo)
 
-1. **Organizador:** abra o app → **Criar sala** → escolha nome, cartelas por
-   jogador e as etapas (padrão + prêmio). Guarde a **chave do organizador**
-   mostrada uma única vez.
-2. **Convidar:** compartilhe o **link** ou o **QR code** da sala (ou o código
-   de 6 letras). Cada pessoa abre no celular, digita o nome e recebe a cartela.
-3. **Sortear:** quando todos entrarem, toque em **Iniciar** e depois em
-   **Sortear** a cada número. Todos veem o número na hora; as cartelas se
-   marcam sozinhas.
-4. **Ganhadores:** quando uma cartela completa o padrão da etapa, o servidor
-   registra o ganhador e (se configurado) pausa o jogo para a entrega do
-   prêmio. Toque em **Retomar** para a próxima etapa.
+1. **Organizador:** abra o app → **Criar uma sala** → escolha o nome, as cartelas
+   por jogador e as etapas (padrão + prêmio) → **Criar sala**. Copie e guarde a
+   **chave do organizador** (**Copiar chave**) → **Ir para o painel**.
+2. **Convidar:** no painel, use **Compartilhar** / **Copiar link**, o **QR code**
+   ou o código de 6 letras. Cada pessoa abre no celular, digita o nome e toca em
+   **Entrar no bingo**.
+3. **TV (opcional):** **Copiar link da TV** ou **Abrir na TV** para mostrar o
+   sorteio numa tela grande.
+4. **Sortear:** quando todos entrarem, toque em **Começar partida** e depois em
+   **Sortear próximo número** a cada bola. As cartelas se marcam sozinhas.
+5. **Ganhadores:** o servidor confere as cartelas e anuncia o ganhador; o jogo
+   pausa para a entrega do prêmio. **Continuar** passa para a próxima etapa e
+   **Encerrar partida** termina.
+6. **Outro aparelho:** em **Recuperar acesso**, cole o código da sala e a chave
+   do organizador.
 
 Regras completas em [docs/rules.md](docs/rules.md).
 
