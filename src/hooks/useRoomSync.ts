@@ -31,6 +31,12 @@ export const POLL_INTERVAL_MS = 20_000
  */
 export const LOBBY_POLL_INTERVAL_MS = 5_000
 
+/**
+ * Depois de uma leitura que falhou (rede), tenta de novo logo — sem esperar o
+ * poll de segurança (até ~25 s). Esperas crescentes, com teto.
+ */
+export const ERROR_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 5_000] as const
+
 /** Erros que encerram a tela (não adianta tentar de novo sozinho). */
 const FATAL_CODES = new Set(['not_member', 'player_removed', 'room_not_found', 'not_authenticated'])
 
@@ -162,6 +168,13 @@ export function useRoomSync(roomId: string | null, opts: UseRoomSyncOptions = {}
 
     let lobby = false
     let lastPoll = Date.now()
+    let failures = 0
+    let retryTimer: ReturnType<typeof setTimeout> | null = null
+    let disposed = false
+    const clearRetry = () => {
+      if (retryTimer !== null) clearTimeout(retryTimer)
+      retryTimer = null
+    }
     const fetcher = createCoalescedFetcher(
       async () => {
         const epoch = markEpochRef.current
@@ -170,11 +183,23 @@ export function useRoomSync(roomId: string | null, opts: UseRoomSyncOptions = {}
       },
       {
       onResult: ({ snapshot, epoch }) => {
+        failures = 0
+        clearRetry()
         lobby = snapshot.room.status === 'lobby'
         if (versionRef.current === null || snapshot.version > versionRef.current) versionRef.current = snapshot.version
         dispatch({ type: 'snapshot', roomId, snapshot, keepMarks: epoch !== markEpochRef.current })
       },
-      onError: (err) => dispatch({ type: 'error', roomId, error: toRpcError(err) }),
+      onError: (err) => {
+        const error = toRpcError(err)
+        dispatch({ type: 'error', roomId, error })
+        if (disposed || FATAL_CODES.has(error.code) || retryTimer !== null) return
+        const delay = ERROR_RETRY_DELAYS_MS[Math.min(failures, ERROR_RETRY_DELAYS_MS.length - 1)]
+        failures++
+        retryTimer = setTimeout(() => {
+          retryTimer = null
+          if (!disposed) void fetcher.request()
+        }, delay)
+      },
       },
     )
     fetcherRef.current = fetcher
@@ -212,6 +237,8 @@ export function useRoomSync(roomId: string | null, opts: UseRoomSyncOptions = {}
     document.addEventListener('visibilitychange', onVisible)
 
     return () => {
+      disposed = true
+      clearRetry()
       fetcher.dispose()
       if (fetcherRef.current === fetcher) fetcherRef.current = null
       clearInterval(poll)

@@ -192,7 +192,9 @@ test('reload with the snapshot RPC blocked shows loading/error — never the pre
     await player.page.unroute('**/rest/v1/rpc/get_room_state')
     const retry = player.page.getByRole('button', { name: 'Tentar novamente' })
     if (await retry.isVisible()) await retry.click()
-    await expectConverged([player.page], { seq: db2.length, last: db2[db2.length - 1] }, 30_000)
+    // The app retries a failed read on its own within ≤ 5 s (1 s, 2 s, 4 s, 5 s backoff):
+    // no need to wait for the 20 s safety poll.
+    await expectConverged([player.page], { seq: db2.length, last: db2[db2.length - 1] }, 15_000)
     expect((await cardCells(player.page)).length).toBe(25)
   } finally {
     await host.context.close()

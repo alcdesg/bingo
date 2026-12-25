@@ -46,6 +46,32 @@ describe('useRoomSync (injected fetcher, no realtime)', () => {
   })
 })
 
+describe('useRoomSync: quick retry after a failed read', () => {
+  it('a network failure on the first read is retried within ~1 s (no 20 s wait for the poll)', async () => {
+    const fetchSnapshot = vi
+      .fn<(id: string) => Promise<RoomSnapshot>>()
+      .mockRejectedValueOnce(new RpcError('network'))
+      .mockRejectedValueOnce(new RpcError('network'))
+      .mockResolvedValue(snap(3))
+    const t0 = Date.now()
+    const { result } = renderHook(() => useRoomSync('r1', { fetchSnapshot, realtime: false }))
+    await waitFor(() => expect(result.current.snapshot?.version).toBe(3), { timeout: 6_000 })
+    const elapsed = Date.now() - t0
+    expect(fetchSnapshot).toHaveBeenCalledTimes(3)
+    expect(elapsed).toBeGreaterThanOrEqual(2_900) // 1 s + 2 s backoff
+    expect(elapsed).toBeLessThan(5_500)
+    expect(result.current.stale).toBe(false)
+  }, 10_000)
+
+  it('does not retry on its own after a fatal error', async () => {
+    const fetchSnapshot = vi.fn<(id: string) => Promise<RoomSnapshot>>().mockRejectedValue(new RpcError('not_member'))
+    const { result } = renderHook(() => useRoomSync('r1', { fetchSnapshot, realtime: false }))
+    await waitFor(() => expect(result.current.fatal?.code).toBe('not_member'))
+    await new Promise((r) => setTimeout(r, 1_500))
+    expect(fetchSnapshot).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('useRoomSync.applyMarkResult', () => {
   function cardSnap(version: number, mask: number): RoomSnapshot {
     return {

@@ -343,12 +343,14 @@ test('sounds: one plim per draw, fanfare on the winner device, jingle elsewhere;
     }
     let winners: string[] = []
     for (let i = 0; i < 75 && winners.length === 0; i++) {
-      const muteNow = i === 1
+      // Mute on the FIRST ball so the mute check always runs, even when the
+      // 1-cell first stage is won on ball 1 or 2 (game pauses → loop ends).
+      const muteNow = i === 0
       if (muteNow) {
         await jade.page.getByRole('button', { name: 'Desligar som' }).click()
         await expect(jade.page.getByTestId('sound-toggle')).toHaveAttribute('aria-label', 'Ligar som')
       }
-      if (i === 2) await jade.page.getByRole('button', { name: 'Ligar som' }).click()
+      if (i === 1) await jade.page.getByRole('button', { name: 'Ligar som' }).click()
       const shown = await drawUI(host.page)
       await expectConverged(pages, shown)
       winners = (
@@ -365,6 +367,10 @@ test('sounds: one plim per draw, fanfare on the winner device, jingle elsewhere;
       }
     }
     expect(winners.length).toBeGreaterThan(0)
+    // The loop may end before the unmute step (winner on ball 1): unmute explicitly.
+    const toggle = jade.page.getByTestId('sound-toggle')
+    if ((await toggle.getAttribute('aria-label')) === 'Ligar som') await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-label', 'Desligar som')
     console.info(`[E2E-4] sounds per device: ${JSON.stringify(Object.fromEntries(expected))}`)
 
     // preference not persisted: a reload starts unmuted, nothing in storage
