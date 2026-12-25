@@ -1,4 +1,5 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { vi } from 'vitest'
 import { BingoCard } from './BingoCard'
 
 const CARD = [
@@ -77,5 +78,64 @@ describe('BingoCard', () => {
   it('shows no missing text when missing is null', () => {
     const { container } = render(<BingoCard numbers={CARD} drawn={new Set()} missing={null} />)
     expect(container.querySelector('[data-slot="bingo-card-missing"]')).toBeNull()
+  })
+
+  describe('manual marking', () => {
+    const FREE = 1 << 12
+    it('stamps the MARKED cells (not the drawn ones) and hides the "último" ring', () => {
+      const { container } = render(
+        <BingoCard numbers={CARD} drawn={new Set([7, 21])} lastNumber={21} markedMask={FREE | (1 << 5)} />,
+      )
+      expect(container.querySelector('[data-slot="bingo-card"]')).toHaveAttribute('data-mode', 'manual')
+      expect(cell(container, 5)).toHaveAttribute('data-state', 'marked')
+      expect(cell(container, 5)).toHaveAttribute('aria-label', 'B 7, marcado')
+      expect(cell(container, 6)).toHaveAttribute('data-state', 'open') // drawn but not marked
+      expect(cell(container, 6)).toHaveAttribute('aria-label', 'I 21, não marcado')
+      expect(container.querySelectorAll('[data-slot="stamp"]')).toHaveLength(1)
+      expect(container.querySelector('[data-last]')).toBeNull()
+      expect(container.querySelector('[data-slot="last-ring"]')).toBeNull()
+      expect(screen.queryAllByRole('button')).toHaveLength(0) // not interactive without a handler
+    })
+
+    it('cells are toggle buttons when a handler is given (keyboard accessible, aria-pressed)', () => {
+      const onToggle = vi.fn()
+      const { container } = render(
+        <BingoCard numbers={CARD} drawn={new Set()} markedMask={FREE | (1 << 5)} onCellToggle={onToggle} />,
+      )
+      const buttons = screen.getAllByRole('button')
+      expect(buttons).toHaveLength(24) // free center is not a button
+      const b7 = screen.getByRole('button', { name: 'B 7, marcado' })
+      expect(b7).toHaveAttribute('aria-pressed', 'true')
+      fireEvent.click(b7)
+      expect(onToggle).toHaveBeenLastCalledWith(5, false)
+      const b3 = screen.getByRole('button', { name: 'B 3, não marcado' })
+      expect(b3).toHaveAttribute('aria-pressed', 'false')
+      b3.focus()
+      expect(b3).toHaveFocus()
+      fireEvent.click(b3)
+      expect(onToggle).toHaveBeenLastCalledWith(0, true)
+      expect(cell(container, 0)).toHaveAttribute('role', 'cell')
+    })
+
+    it('pending cells show a waiting state and ignore taps; disabled cards ignore all taps', () => {
+      const onToggle = vi.fn()
+      const { container, rerender } = render(
+        <BingoCard numbers={CARD} drawn={new Set()} markedMask={FREE} onCellToggle={onToggle} pendingMask={1 << 0} />,
+      )
+      expect(cell(container, 0)).toHaveAttribute('data-pending', 'true')
+      expect(cell(container, 0).querySelector('[data-slot="pending"]')).not.toBeNull()
+      const b3 = screen.getByRole('button', { name: 'B 3, não marcado, aguardando confirmação' })
+      fireEvent.click(b3)
+      expect(onToggle).not.toHaveBeenCalled()
+      rerender(<BingoCard numbers={CARD} drawn={new Set()} markedMask={FREE} onCellToggle={onToggle} interactionDisabled />)
+      for (const b of screen.getAllByRole('button')) expect(b).toBeDisabled()
+    })
+
+    it('automatic mode is unchanged (no buttons, drawn = stamp)', () => {
+      const { container } = render(<BingoCard numbers={CARD} drawn={new Set([7])} onCellToggle={vi.fn()} />)
+      expect(container.querySelector('[data-slot="bingo-card"]')).toHaveAttribute('data-mode', 'auto')
+      expect(screen.queryAllByRole('button')).toHaveLength(0)
+      expect(cell(container, 5)).toHaveAttribute('data-state', 'drawn')
+    })
   })
 })

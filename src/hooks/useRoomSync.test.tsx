@@ -45,3 +45,52 @@ describe('useRoomSync (injected fetcher, no realtime)', () => {
     expect(result.current.fatal?.code).toBe('player_removed')
   })
 })
+
+describe('useRoomSync.applyMarkResult', () => {
+  function cardSnap(version: number, mask: number): RoomSnapshot {
+    return {
+      version,
+      room: { id: 'r1', last_draw_seq: 1, status: 'running' },
+      my_cards: [{ id: 'c1', card_no: 1, player_id: 'p', numbers: [], marked_mask: mask }],
+      winner_cards: [],
+    } as unknown as RoomSnapshot
+  }
+
+  it('applies the DB mask without changing the version; refetches only when the version went up', async () => {
+    const fetchSnapshot = vi.fn(async () => cardSnap(4, 4096))
+    const { result } = renderHook(() => useRoomSync('r1', { fetchSnapshot, realtime: false }))
+    await waitFor(() => expect(result.current.snapshot?.version).toBe(4))
+    act(() => result.current.applyMarkResult({ card_id: 'c1', marked_mask: 4097, version: 4, new_winners: 0 }))
+    expect(result.current.snapshot?.my_cards[0].marked_mask).toBe(4097)
+    expect(result.current.snapshot?.version).toBe(4)
+    expect(fetchSnapshot).toHaveBeenCalledTimes(1)
+
+    fetchSnapshot.mockImplementation(async () => cardSnap(5, 4097 | 2))
+    await act(async () => {
+      result.current.applyMarkResult({ card_id: 'c1', marked_mask: 4097 | 2, version: 5, new_winners: 1 })
+    })
+    await waitFor(() => expect(result.current.snapshot?.version).toBe(5))
+    expect(fetchSnapshot).toHaveBeenCalledTimes(2)
+    expect(result.current.snapshot?.my_cards[0].marked_mask).toBe(4099)
+  })
+
+  it('a snapshot read before a confirmed mark does not undo it', async () => {
+    let release: (s: RoomSnapshot) => void = () => {}
+    const fetchSnapshot = vi
+      .fn<(id: string) => Promise<RoomSnapshot>>()
+      .mockResolvedValueOnce(cardSnap(4, 4096))
+      .mockImplementationOnce(() => new Promise((r) => (release = r)))
+    const { result } = renderHook(() => useRoomSync('r1', { fetchSnapshot, realtime: false }))
+    await waitFor(() => expect(result.current.snapshot?.version).toBe(4))
+    let pending: Promise<void> = Promise.resolve()
+    act(() => {
+      pending = result.current.refresh() // read starts (old mask in the DB at that moment)
+    })
+    act(() => result.current.applyMarkResult({ card_id: 'c1', marked_mask: 4097, version: 4, new_winners: 0 }))
+    await act(async () => {
+      release(cardSnap(4, 4096))
+      await pending
+    })
+    expect(result.current.snapshot?.my_cards[0].marked_mask).toBe(4097)
+  })
+})

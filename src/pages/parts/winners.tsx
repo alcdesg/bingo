@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { BingoCard, WinnerBanner } from '@/components/bingo'
-import { drawnNumbers, winnerView } from '@/lib/game'
+import { displayMarks, drawnNumbers, winnerView } from '@/lib/game'
 
 export function TieLabel({ w }: { w: SnapshotWinner }) {
   if (w.selection === 'tie_random') {
@@ -46,6 +46,7 @@ export function WinnerCardDialog({
             numbers={view.card.numbers}
             drawn={drawn}
             winningMask={view.winningMask}
+            markedMask={displayMarks(snapshot, view.card)}
             cardNo={view.card.card_no}
             size="lg"
             className="mx-auto"

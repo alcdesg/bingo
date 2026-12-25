@@ -37,20 +37,42 @@ export function currentWinners(s: RoomSnapshot): SnapshotWinner[] {
   return cur ? stageWinners(s, cur.id) : []
 }
 
+const FREE_BIT = 1 << 12
+
+/**
+ * Casas que contam para a cartela: no modo automático, as sorteadas; na
+ * marcação manual, as que o jogador marcou (no banco) E já saíram.
+ */
+export function effectiveMarks(
+  card: Pick<SnapshotCard, 'numbers'> & { marked_mask?: number },
+  drawn: Iterable<number> | ReadonlySet<number>,
+  manual: boolean,
+): number {
+  const auto = markedMask(card.numbers, drawn)
+  if (!manual) return auto
+  return ((card.marked_mask ?? 0) | FREE_BIT) & auto
+}
+
 /**
  * Máscara vencedora: primeira alternativa da etapa totalmente coberta pelas
- * casas marcadas com os sorteios até o `draw_seq` do ganhador.
+ * casas marcadas com os sorteios até o `draw_seq` do ganhador. Na marcação
+ * manual, tenta primeiro só com as casas que o jogador marcou (o jogador pode
+ * ter desmarcado depois de ganhar: aí cai no cálculo automático).
  */
 export function winningMaskFor(
-  card: Pick<SnapshotCard, 'numbers'>,
+  card: Pick<SnapshotCard, 'numbers'> & { marked_mask?: number },
   stage: Pick<SnapshotStage, 'masks'>,
   draws: readonly SnapshotDraw[],
   drawSeq: number,
+  manual = false,
 ): number {
-  const marked = markedMask(
-    card.numbers,
-    draws.filter((d) => d.seq <= drawSeq).map((d) => d.number),
-  )
+  const upTo = draws.filter((d) => d.seq <= drawSeq).map((d) => d.number)
+  if (manual) {
+    const marked = effectiveMarks(card, upTo, true)
+    const m = stage.masks.find((x) => (marked & x) === x)
+    if (m !== undefined) return m
+  }
+  const marked = markedMask(card.numbers, upTo)
   return stage.masks.find((m) => (marked & m) === m) ?? 0
 }
 
@@ -65,12 +87,29 @@ export function winnerView(s: RoomSnapshot, w: SnapshotWinner): WinnerView {
   const stage = s.stages.find((st) => st.id === w.stage_id) ?? null
   const card =
     s.winner_cards.find((c) => c.id === w.card_id) ?? s.my_cards.find((c) => c.id === w.card_id) ?? null
-  const winningMask = stage && card ? winningMaskFor(card, stage, s.draws, w.draw_seq) : 0
+  const winningMask = stage && card ? winningMaskFor(card, stage, s.draws, w.draw_seq, isManual(s)) : 0
   return { winner: w, stage, card, winningMask }
+}
+
+/** A sala usa marcação manual? */
+export function isManual(s: RoomSnapshot): boolean {
+  return s.room.manual_marking === true
+}
+
+/** O jogador pode tocar na cartela agora (marcação manual com a partida em jogo). */
+export function canMarkCells(s: RoomSnapshot): boolean {
+  return isManual(s) && (s.room.status === 'running' || s.room.status === 'paused')
+}
+
+/** Casas a carimbar na marcação manual (as marcadas no banco), ou undefined no modo automático. */
+export function displayMarks(s: RoomSnapshot, card: Pick<SnapshotCard, 'marked_mask'>): number | undefined {
+  return isManual(s) ? (card.marked_mask ?? 0) | FREE_BIT : undefined
 }
 
 export interface CardView {
   card: SnapshotCard
+  /** Casas carimbadas na marcação manual (undefined = modo automático, carimbo = sorteado). */
+  marks: number | undefined
   hintMask: number
   missing: number | null
   winningMask: number
@@ -94,11 +133,12 @@ export function cardViews(s: RoomSnapshot, drawn: ReadonlySet<number>): CardView
   const playing = s.room.status === 'running' || s.room.status === 'paused'
   const active = playing && stage && stage.status === 'active' ? stage : null
   const excluded = active && playerId ? playerExcludedFromStage(s, playerId, active) : false
+  const manual = isManual(s)
   return s.my_cards.map((card) => {
     let hintMask = 0
     let missing: number | null = null
     if (active && !excluded) {
-      const best = closestAlternative(markedMask(card.numbers, drawn), active.masks)
+      const best = closestAlternative(effectiveMarks(card, drawn, manual), active.masks)
       if (best) {
         hintMask = best.mask
         missing = best.missing
@@ -110,7 +150,7 @@ export function cardViews(s: RoomSnapshot, drawn: ReadonlySet<number>): CardView
         ? wins.at(-1)
         : wins.find((w) => stage !== null && w.stage_id === stage.id)
     const winningMask = shown ? winnerView(s, shown).winningMask : 0
-    return { card, hintMask, missing, winningMask }
+    return { card, marks: displayMarks(s, card), hintMask, missing, winningMask }
   })
 }
 

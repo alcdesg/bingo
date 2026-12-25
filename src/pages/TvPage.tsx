@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { MaximizeIcon, MonitorXIcon } from 'lucide-react'
+import { MaximizeIcon, MonitorXIcon, Volume2Icon } from 'lucide-react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import type { RoomLookup, RoomSnapshot } from '@/types/contracts'
 import { Button } from '@/components/ui/button'
@@ -13,16 +13,18 @@ import {
   NumberBoard,
   QrCode,
   RecentDraws,
+  SoundToggle,
   StatusPill,
   WinnerBanner,
 } from '@/components/bingo'
 import { api, RpcError, toRpcError } from '@/lib/api'
 import { inviteLink, normalizeCode, normalizeKey } from '@/lib/code'
-import { bannerWinners, drawnNumbers, plural, winnerView } from '@/lib/game'
+import { bannerWinners, displayMarks, drawnNumbers, plural, winnerView } from '@/lib/game'
 import type { PresencePayload } from '@/lib/roomChannel'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useRoomLookup } from '@/hooks/useRoomLookup'
 import { useRoomSync } from '@/hooks/useRoomSync'
+import { useRoomSounds, useSoundControls } from '@/hooks/useSound'
 import { CurrentStage } from './parts/CurrentStage'
 import { HomeButton, RoomError } from './parts/RoomError'
 import { TieLabel } from './parts/winners'
@@ -126,6 +128,16 @@ function TvScreen({ roomId, lookup }: { roomId: string; lookup: RoomLookup }) {
   const { snapshot: s } = sync
   useWakeLock()
   const idle = useIdle()
+  useRoomSounds(s, null)
+  const sound = useSoundControls()
+  // "Ativar som" some um instante depois de liberar o áudio (o próprio toque
+  // libera, então o botão não pode sumir no meio do clique).
+  const [askSound, setAskSound] = useState(true)
+  const locked = sound.status === 'locked'
+  useEffect(() => {
+    const t = setTimeout(() => setAskSound(locked), locked ? 0 : 700)
+    return () => clearTimeout(t)
+  }, [locked])
 
   if (sync.fatal) return <RoomError code={sync.fatal.code} />
   if (!s) {
@@ -155,7 +167,19 @@ function TvScreen({ roomId, lookup }: { roomId: string; lookup: RoomLookup }) {
           </span>
         )}
         <ConnectionBadge state={sync.connection} />
+        <SoundToggle size="icon" />
       </footer>
+      {askSound && sound.status !== 'unavailable' && !sound.muted && (
+        <Button
+          size="lg"
+          variant="festive"
+          className="absolute bottom-20 left-1/2 z-50 -translate-x-1/2 shadow-lg"
+          data-testid="tv-enable-sound"
+          onClick={sound.unlock}
+        >
+          <Volume2Icon aria-hidden="true" /> Ativar som
+        </Button>
+      )}
       {!idle.button && (
         <Button variant="outline" size="sm" className="absolute top-3 right-3 z-50 opacity-80" onClick={fullscreen}>
           <MaximizeIcon aria-hidden="true" /> Tela cheia
@@ -310,6 +334,7 @@ function WinnersOverlay({ s }: { s: RoomSnapshot }) {
           numbers={v.card.numbers}
           drawn={drawn}
           winningMask={v.winningMask}
+          markedMask={displayMarks(s, v.card)}
           cardNo={v.card.card_no}
           size="lg"
           className="max-w-lg"

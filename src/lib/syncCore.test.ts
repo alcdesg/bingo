@@ -143,3 +143,33 @@ describe('connection state', () => {
     expect(computeStale(true, null)).toBe(false)
   })
 })
+
+describe('mark patching (manual marking)', () => {
+  const card = (id: string, marked_mask: number) => ({ id, card_no: 1, player_id: 'p', numbers: [], marked_mask })
+  const base = () =>
+    ({
+      version: 7,
+      my_cards: [card('a', 4096), card('b', 4096)],
+      winner_cards: [card('a', 4096)],
+    }) as unknown as import('@/types/contracts').RoomSnapshot
+
+  it('patchCardMarks updates the card (mine and winner copy) without touching the version', async () => {
+    const { patchCardMarks } = await import('./syncCore')
+    const s = base()
+    const out = patchCardMarks(s, 'a', 4096 | 1)
+    expect(out.version).toBe(7)
+    expect(out.my_cards[0].marked_mask).toBe(4097)
+    expect(out.my_cards[1].marked_mask).toBe(4096)
+    expect(out.winner_cards[0].marked_mask).toBe(4097)
+    expect(s.my_cards[0].marked_mask).toBe(4096) // immutable
+    expect(patchCardMarks(s, 'zzz', 1)).toBe(s)
+  })
+
+  it('keepNewerMarks keeps the confirmed marks over a snapshot read before them', async () => {
+    const { keepNewerMarks, patchCardMarks } = await import('./syncCore')
+    const current = patchCardMarks(base(), 'b', 4096 | 2)
+    const stale = { ...base(), version: 7 }
+    expect(keepNewerMarks(current, stale).my_cards[1].marked_mask).toBe(4098)
+    expect(keepNewerMarks(null, stale)).toBe(stale)
+  })
+})

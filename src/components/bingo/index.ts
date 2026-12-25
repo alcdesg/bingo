@@ -25,3 +25,4 @@ export {
   FULL_MASK,
 } from './letters'
 export { RPC_ERROR_MESSAGES, GENERIC_ERROR_MESSAGE, rpcErrorMessage, statusLabel } from './messages'
+export { SoundToggle } from './SoundToggle'

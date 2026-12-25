@@ -8,7 +8,7 @@
  *   20 s e depois de toda mutação bem-sucedida (sem UI otimista).
  */
 import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react'
-import type { ConnectionState, RoomSnapshot } from '@/types/contracts'
+import type { ConnectionState, MarkCellResult, RoomSnapshot } from '@/types/contracts'
 import { api, RpcError, toRpcError } from '@/lib/api'
 import { acquireRoomChannel, type PresenceEntry, type PresencePayload, type RoomChannelHandle } from '@/lib/roomChannel'
 import {
@@ -16,6 +16,8 @@ import {
   computeStale,
   createCoalescedFetcher,
   isNewerVersion,
+  keepNewerMarks,
+  patchCardMarks,
   pickSnapshot,
   type CoalescedFetcher,
 } from '@/lib/syncCore'
@@ -49,6 +51,11 @@ export interface RoomSync {
   refresh(): Promise<void>
   /** Executa uma RPC e, se der certo, refaz o snapshot antes de devolver. */
   mutate<T>(fn: () => Promise<T>): Promise<T>
+  /**
+   * Aplica a resposta de `mark_cell` (estado do banco) à cartela no snapshot,
+   * sem mexer na versão; se a versão da sala subiu, refaz o snapshot.
+   */
+  applyMarkResult(result: MarkCellResult): void
 }
 
 export interface UseRoomSyncOptions {
@@ -72,7 +79,8 @@ interface State {
 
 type Action =
   | { type: 'reset'; roomId: string | null }
-  | { type: 'snapshot'; roomId: string; snapshot: RoomSnapshot }
+  | { type: 'snapshot'; roomId: string; snapshot: RoomSnapshot; keepMarks?: boolean }
+  | { type: 'mark'; roomId: string; cardId: string; markedMask: number }
   | { type: 'error'; roomId: string; error: RpcError }
   | { type: 'channel'; roomId: string; status: string }
   | { type: 'presence'; roomId: string; entries: PresenceEntry[] }
@@ -99,13 +107,21 @@ function reducer(state: State, action: Action): State {
   if (action.type === 'reset') return initial(action.roomId)
   if (action.roomId !== state.roomId) return state // resposta de outra sala: ignora
   switch (action.type) {
-    case 'snapshot':
+    case 'snapshot': {
+      // Leitura que começou antes de uma marcação já confirmada: as marcações
+      // que valem são as devolvidas pelo mark_cell (mais novas que a leitura).
+      const incoming = action.keepMarks ? keepNewerMarks(state.snapshot, action.snapshot) : action.snapshot
       return withLive({
         ...state,
-        snapshot: pickSnapshot(state.snapshot, action.snapshot),
+        snapshot: pickSnapshot(state.snapshot, incoming),
         lastFetchOk: true,
         lastError: null,
       })
+    }
+    case 'mark':
+      return state.snapshot
+        ? { ...state, snapshot: patchCardMarks(state.snapshot, action.cardId, action.markedMask) }
+        : state
     case 'error':
       return {
         ...state,
@@ -128,6 +144,8 @@ export function useRoomSync(roomId: string | null, opts: UseRoomSyncOptions = {}
   if (state.roomId !== roomId) dispatch({ type: 'reset', roomId })
 
   const versionRef = useRef<number | null>(null)
+  /** Conta as marcações aplicadas; uma leitura iniciada antes de uma delas não as desfaz. */
+  const markEpochRef = useRef(0)
   const fetcherRef = useRef<CoalescedFetcher | null>(null)
   const handleRef = useRef<RoomChannelHandle | null>(null)
   const fetchRef = useRef(fetchSnapshot)
@@ -144,14 +162,21 @@ export function useRoomSync(roomId: string | null, opts: UseRoomSyncOptions = {}
 
     let lobby = false
     let lastPoll = Date.now()
-    const fetcher = createCoalescedFetcher(() => fetchRef.current(roomId), {
-      onResult: (snapshot) => {
+    const fetcher = createCoalescedFetcher(
+      async () => {
+        const epoch = markEpochRef.current
+        const snapshot = await fetchRef.current(roomId)
+        return { snapshot, epoch }
+      },
+      {
+      onResult: ({ snapshot, epoch }) => {
         lobby = snapshot.room.status === 'lobby'
         if (versionRef.current === null || snapshot.version > versionRef.current) versionRef.current = snapshot.version
-        dispatch({ type: 'snapshot', roomId, snapshot })
+        dispatch({ type: 'snapshot', roomId, snapshot, keepMarks: epoch !== markEpochRef.current })
       },
       onError: (err) => dispatch({ type: 'error', roomId, error: toRpcError(err) }),
-    })
+      },
+    )
     fetcherRef.current = fetcher
     void fetcher.request()
 
@@ -227,6 +252,16 @@ export function useRoomSync(roomId: string | null, opts: UseRoomSyncOptions = {}
     }
   }, [])
 
+  const applyMarkResult = useCallback(
+    (result: MarkCellResult) => {
+      if (!roomId) return
+      markEpochRef.current += 1
+      dispatch({ type: 'mark', roomId, cardId: result.card_id, markedMask: result.marked_mask })
+      if (versionRef.current !== null && result.version > versionRef.current) void fetcherRef.current?.request()
+    },
+    [roomId],
+  )
+
   const presence = state.presence
   const onlinePlayerIds = useMemo(
     () => new Set(presence.map((p) => p.player_id).filter((id): id is string => Boolean(id))),
@@ -244,5 +279,6 @@ export function useRoomSync(roomId: string | null, opts: UseRoomSyncOptions = {}
     onlinePlayerIds,
     refresh,
     mutate,
+    applyMarkResult,
   }
 }
