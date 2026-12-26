@@ -76,6 +76,13 @@ interface Pair { what: string; ratio: number; large: boolean; text: string; fg: 
 interface Probe { body: Pair; primary: Pair[]; muted: Pair[]; letters: Pair[]; stamps: Pair[]; all: Pair[] }
 
 async function probeContrast(page: Page): Promise<Probe> {
+  // Measure the settled screen: wait for finite CSS animations/transitions (fade-ins, stamps)
+  // to end, otherwise a half-faded element reads as low contrast (seen in CI, aniversario host).
+  await page.waitForFunction(
+    () => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity),
+    undefined,
+    { timeout: 10_000 },
+  )
   return page.evaluate(() => {
     const cv = document.createElement('canvas')
     cv.width = cv.height = 1

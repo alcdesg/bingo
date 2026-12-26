@@ -16,6 +16,7 @@ import {
   createRoomUI,
   dbCards,
   dbDraws,
+  drawApi,
   drawUI,
   expectConverged,
   joinUI,
@@ -166,8 +167,16 @@ test('manual marking end to end: no stamps until marked, undrawn tap refused, DB
     let drawn = new Set<number>()
     const otherDrawn = () => liaCard.findIndex((n, i) => i !== 0 && i !== 12 && drawn.has(n))
     // (manual mode: draws never create winners; at most 74 balls so the room keeps running)
-    for (let i = 0; i < 74; i++) {
-      await drawUI(host.page)
+    // The number of balls needed is random (up to 74), so after one draw through the UI the
+    // rest goes through the API as a co-host (claim_host): drawing 70 balls through the UI
+    // could exceed the test timeout on a slow runner. UI drawing is covered by game.spec.ts.
+    await drawUI(host.page)
+    const apiHost = await apiUser()
+    await rpc(apiHost, 'claim_host', { p_code: room.code, p_host_key: room.hostKey })
+    drawn = new Set(await dbDraws(roomId))
+    for (let i = 1; i < 74; i++) {
+      if (drawn.has(liaCard[0]) && drawn.has(melCard[0]) && otherDrawn() > 0) break
+      await drawApi(apiHost, roomId)
       drawn = new Set(await dbDraws(roomId))
       if (drawn.has(liaCard[0]) && drawn.has(melCard[0]) && otherDrawn() > 0) break
     }
