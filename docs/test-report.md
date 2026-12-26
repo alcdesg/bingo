@@ -495,3 +495,191 @@ Reprodução: sala manual, etapa "Cartela cheia", 1 jogador que marca cada núme
 | Marcação manual (interface) | ✔ E2E 2 |
 | Sons | ✔ E2E 4 |
 | Desempenho com 30 jogadores marcando | ✔ D (p95 `mark_cell` ≤ 178 ms) |
+
+## Fase D (26/12) — temas por sala, navegação/CX, celular
+
+Escopo: migração `20261226000100_room_theme.sql` (`rooms.theme`, `private.cfg_theme`,
+`get_room_state.room.theme`, `get_room_by_code.theme`) e a interface do commit `865e3b2`
+(8 temas, identidade neutra "Bingo", voltar/cancelar em todas as telas, ajustes de celular).
+Medido em **26/12/2026 (UTC)** na pilha local (Supabase local + `vite preview`, Chromium do
+Playwright). Só resultados reais; os números abaixo saíram dos logs `[metrics]` das execuções.
+
+### Arquivos novos / alterados
+
+| Arquivo | Testes | O que cobre |
+|---|---|---|
+| `tests/integration/themes.test.ts` (novo) | 10 | **A** padrão `classico` sem `theme` (cliente antigo) e com `null`; os 8 temas gravados e devolvidos por `get_room_state` e `get_room_by_code` (para quem **não** é membro) + auditoria; desconhecido/maiúsculas/espaços/vazio/número/booleano/lista/objeto → `invalid_config` sem criar sala; restrição `rooms_theme_valid` no banco; troca pelos 8 valores no lobby (versão sobe, cartelas intactas); update sem `theme` → `classico`; inválido no update não muda nada; não organizador → `not_host`; em jogo/pausa → `invalid_state`; encerrada → `room_finished`; Realtime leva o tema novo; catálogo (`private.cfg_theme` não executável por anon/authenticated/PUBLIC, coluna NOT NULL default `classico`) |
+| `tests/integration/security.test.ts` | — | colunas de `rooms` no Realtime: `theme` entrou (texto de configuração, não é segredo; valor `classico`) |
+| `e2e/phase-d-themes.spec.ts` (novo) | 3 + 1 `BUG:` | **B1** seletor/prévia/nome sugerido/tela continua `classico`/sala gravada; **B2** tema ao vivo em convite, jogador, painel e TV; troca no lobby sem recarregar; fora da sala `classico`; nada no armazenamento; **B3** os 8 temas: convite antes de entrar, saudação, fim na TV e **contraste WCAG medido no navegador** |
+| `e2e/phase-d-nav.spec.ts` (novo) | 7 + 1 `BUG:` | **C1** Criar sala (Cancelar/‹ Início, confirmação, valores mantidos, `beforeunload`); **C2** voltar de todas as telas (tabela abaixo); **C3** guarda da chave; **C4** jogador sai e volta com as mesmas cartelas; **C5** organizador sai em jogo e volta; **C6** voltar do navegador em `?etapas`; **C7** "Voltar ao início" no carregamento após 8 s |
+| `e2e/phase-d-mobile.spec.ts` (novo) | 3 + 3 `BUG:` | **D1** 8 telas × 320×640, 360×740, 390×844, 740×360; **D3** idem no aparelho do projeto (`@mobile` = Pixel 7 412×839; no projeto chromium 1280×720); **D4** TV 1920×1080 (clássico, natal, páscoa) sem sobreposição; capturas em `/tmp/claude-0/s/338338211025/scratchpad/qa-d/` |
+| `e2e/game.spec.ts` | — | prêmio `Cesta de Natal` → `Prêmio principal`; fim na TV de sala clássica = "Fim de jogo! Obrigado por jogar!" e **nenhum** "Feliz Natal" (renomeações intencionais) |
+| `e2e/phase-c.spec.ts` | — | "Vai ser jogado: Padrão (4 etapas)" (rótulo renomeado; id `natal` mantido) |
+| `e2e/no-cache.spec.ts` | — | armazenamento: também recusa `"theme"` e nomes de tema em localStorage/sessionStorage |
+
+### As 3 falhas pré-existentes (revisadas)
+
+| Teste | Veredito |
+|---|---|
+| security "colunas públicas de `rooms` no Realtime" | **Concordo**: `theme` é texto de configuração com CHECK de 8 valores; o mesmo teste continua provando que nenhum hash/chave sai do servidor |
+| game.spec prêmio `Cesta de Natal` + "Fim de jogo! Feliz Natal!" | **Concordo** (renomeação pedida); o teste agora também exige que o texto de Natal **não** apareça no tema clássico |
+| phase-c "Natal (padrão)" | **Concordo** ("Padrão") |
+
+### A. Servidor — PASS
+
+10/10 em `themes.test.ts`, nas duas execuções completas. Observação: um `theme` com `\u0000`
+é recusado antes da função pelo próprio Postgres (`unsupported Unicode escape sequence`) —
+o teste usa `\u200b` (recusado com `invalid_config`).
+
+### B. Temas na interface — PASS (1 BUG)
+
+- **B1**: os 8 cartões (`[data-theme-option]`), rádio por nome; a cada escolha `data-preview-theme` = tema, a prévia tem `data-theme` do tema, o nome sugerido muda (Nosso bingo → Bingo de Natal → … → Bingo de Aniversário) e o `<html>` continua `classico`; setas do teclado trocam o rádio; nome próprio é mantido ao trocar o tema; sala criada com `theme='pascoa'` no banco; o painel passa a `pascoa`.
+- **B2**: sala `natal` → convite (antes de entrar), jogador (Pixel 7), painel e TV com `data-theme="natal"`; "🎄 Você está dentro, Lia!". Em "Editar etapas e tema" a escolha "Verão" muda só a tela do organizador (prévia); jogador/TV/banco continuam `natal` por 1,5 s. Depois de "Salvar" ("Alterações salvas!"): jogador **430 / 432 ms**, TV **432 / 434 ms** (execuções 1 / 2) — sem recarregar (marcador em `window` sobreviveu nos 3 aparelhos); título do lobby vira "☀️ Você está dentro, Lia!". `/`, `/criar`, `/recuperar` e 404 → `classico`; voltar da sala para o início pelo app → `classico`. Nenhuma chave/valor com tema em localStorage/sessionStorage; sem IndexedDB/Cache/SW.
+- **B3**: para cada um dos 8 temas: convite com o tema antes de entrar, saudação exata da tabela §11.3 e fim na TV exato (e nenhum dos outros 7 textos de fim).
+- **Contraste** (medido no navegador: cor calculada de cada texto visível, fundo composto de `<html>` até o elemento incluindo camadas com transparência e grupos de `opacity`; controles desabilitados isentos; 352–357 textos por tema nas telas convite, lobby, jogador em jogo, painel em jogo e TV). Limite 4,5 (3 para texto grande):
+
+| Tema | corpo/fundo | botão primário | `muted` (mín.) | letras B-I-N-G-O (mín.) | carimbos (mín.) | menor de todos (fora "Últimos") |
+|---|---|---|---|---|---|---|
+| Clássico | 16,24 | 7,90 | 5,98 | 5,49 | 6,27 | 4,75 ("Ao vivo") |
+| Natal | 14,57 | 7,75 | 5,10 | 5,49 | 5,49 | 4,76 ("Ao vivo") |
+| Ano Novo | 16,35 | 13,60 | 5,84 | 5,47 | 5,47 | 4,74 ("Ao vivo") |
+| Páscoa | 15,69 | 7,64 | 5,78 | 5,28 | 5,28 | 4,83 ("Ao vivo") |
+| Festa Junina | 15,36 | 6,37 | 5,65 | 5,13 | 5,13 | 4,77 ("Ao vivo") |
+| Verão | 14,38 | 5,59 | 5,62 | 5,00 | 5,57 | 4,85 ("Ao vivo") |
+| Inverno | 14,79 | 8,39 | 5,55 | 5,87 | 6,16 | 4,70 ("Ao vivo") |
+| Aniversário | 16,43 | 5,87 | 5,97 | 5,37 | 5,39 | 4,88 ("LIVRE") |
+
+(Valores da execução completa 1. Carimbos dependem dos números sorteados; letras e cores fixas batem com §11.4.)
+Única falha: as bolinhas antigas de "Últimos" (`opacity-90`) — **D-BUG-1** abaixo.
+
+### C. Navegação / CX — PASS (1 BUG)
+
+Tabela medida (C2 + C3; botão 44 px de altura em todas):
+
+| Tela | Controle | Destino | Confirmação |
+|---|---|---|---|
+| Criar sala (limpo / mudou) | ‹ Início, Cancelar | `#/` | — / "Descartar a nova partida?" |
+| Recuperar acesso | ‹ Início | `#/` | — |
+| 404, sala inexistente, convite de sala encerrada | Voltar ao início | `#/` | — |
+| Convite (visitante / organizador) | ‹ Início / ‹ Painel | `#/` / painel | — |
+| Pedir a chave (painel sem acesso) | ‹ Início; "Sou jogador" | `#/`; `/sala/:code` | — |
+| Jogador lobby / em jogo / pausa | ‹ Sair da sala | `#/` | "Sair da sala?" ("Ficar" mantém a tela) |
+| Jogador encerrada | ‹ Sair da sala + Voltar ao início | `#/` | — |
+| Painel lobby / encerrada | ‹ Início | `#/` | — |
+| Painel em jogo / pausa | ‹ Início | `#/` | "Voltar ao início?" ("Ficar no painel" mantém) |
+| Editar etapas e tema (limpo / mudou) | ‹ Painel, Cancelar | painel | — / "Descartar as alterações?" (tema no banco não muda) |
+| Chave após criar | ‹ Início | `#/` | "Você guardou a chave?" até copiar ou "Guardei" |
+| Chave pelo painel | ‹ Painel | painel | — |
+| TV (TV / organizador) | ‹ Sair da TV / ‹ Painel (rodapé) | `#/` / painel | — |
+| Carregando > 8 s | Voltar ao início | `#/` | — |
+
+- **C1**: limpo → Cancelar/‹ Início saem sem diálogo. Com nome, tema Inverno, marcação manual, 2 cartelas e modelo Rápido: Cancelar e ‹ Início abrem "Descartar a nova partida?" ("Nenhuma sala foi criada ainda"); "Voltar a editar" mantém **todos** os valores; fechar a aba dispara `beforeunload` (só com mudanças); "Descartar" → início e nenhuma sala com o nome no banco; formulário intocado não avisa.
+- **C3**: "Voltar e guardar" fica na chave; recarregar avisa (`beforeunload`); "Sair sem guardar" → início; "Copiar chave" (área de transferência = chave) e "Guardei" liberam a saída sem pergunta; "Continuar para a sala" substitui a chave no histórico (voltar do navegador não volta para a chave).
+- **C4**: "Sair da sala" → início; "Minhas salas" (papel "Jogador") e o link do convite reabrem o jogo na bola 3 com **as mesmas 50 casas** (2 cartelas) do banco; 1 jogador na sala (nenhuma inscrição nova).
+- **C5**: organizador sorteia 3 pela tela, sai ("A partida continua aberta"), sala segue `running`; "Minhas salas" (papel "Organizador") → painel "Bola 3 de 75", sorteios iguais ao banco, e o 4º sorteio funciona.
+- **C6**: voltar do navegador em `?etapas` → painel; avançar reabre; com mudança não salva, voltar do navegador descarta sem perguntar (limitação documentada do `HashRouter`) e o tema volta ao do banco.
+- **C7**: com a RPC pendurada, "Voltar ao início" (`loading-escape`) aparece em **8303 ms** (jogador, snapshot) e **8687–8701 ms** (TV, `get_room_by_code`); ausente aos 6 s; leva ao início.
+
+### D. Celular — PASS nas medidas pedidas (3 BUG)
+
+- **Sem rolagem horizontal** em 8 telas × 4 tamanhos + Pixel 7 + 1280×720 (`scrollWidth == innerWidth` em todas).
+- **Texto cortado**: nenhum nas telas de configuração (criar com etapa aberta, editar, chave, recuperar, convite). Cortes medidos: link do convite no painel (`truncate` com botão copiar — de propósito), nome da sala no cabeçalho em 2 linhas (O-D1) e etapa/prêmio no cabeçalho do jogador em jogo (**D-BUG-2**).
+- **Rótulos ao lado de chaves/contadores**: todos ≥ 8 caracteres por linha; ajudas em largura total. Único caso abaixo de 40 % do cartão: "Cartelas por jogador" a 320 px (2 linhas, 10 car./linha, 98 px de 288) — O-D2.
+- **Alvos de toque < 44×44** (**D-BUG-3**): modelos rápidos "Padrão/Clássico/Rápido/Só cartela cheia" (40 px de altura), botão de som do cabeçalho (40×40, jogador e painel), abas "Sala/Jogadores/Etapas" do painel (40 px). Chaves (com a área `::before`), contadores (44×44), voltar (44) e demais botões passam.
+- **TV 1920×1080** (clássico, natal, páscoa, 8 bolas): "Sair da TV", "Tela cheia", som, "Ativar som", QR e "Entre: código" sem nenhuma interseção; "Ativar som" não cobre o painel de números; sem rolagem (1920×1080).
+- Capturas olhadas uma a uma (320 e 360; 740×360 e TV também). Além dos itens acima: a 320 px o ícone da dica de marcação manual (mão) e o de "Aguardando o organizador" ficam soltos à esquerda do texto centralizado de 2 linhas (O-D4); em 740×360 o cabeçalho e o rodapé fixos deixam ~219 px de 360 para o formulário (O-D5).
+
+### Suítes completas (26/12)
+
+| Comando | Resultado |
+|---|---|
+| `npm run test:integration` (2×) | **87 passed** em 87, nas duas (65,5 s e 64,7 s) |
+| `npm test` | 227 passed, 35 skipped (paridade SQL sem PG em :5432) |
+| `CI=1 npx playwright test --trace off --retries 0` (2×) | **41 passed, 5 failed** — as 5 são os testes `BUG:` abaixo (falham de propósito); 0 falhas fora deles e 0 instáveis; 8,8 min / 8,7 min |
+
+### Falhas encontradas (Fase D)
+
+**D-BUG-1 (baixa) — contraste: bolinhas antigas de "Últimos" abaixo de 4,5:1 em 4 temas.**
+Teste: `phase-d-themes.spec.ts › BUG: recent-draw balls (opacity-90) fall below 4.5:1 in the verao theme…`.
+`RecentDraws` aplica `opacity-90` às bolinhas que não são a mais recente; o número é 18 px
+`font-black` (abaixo do limite de texto grande, 18,66 px) e a letra 10 px. Medido no navegador
+e conferido à mão (branco 90 % sobre a cor 90 % sobre o fundo): Verão N **4,19**, Festa Junina
+N **4,25** / G 4,49, Páscoa N **4,35**, Aniversário N **4,44** / G 4,49 (Clássico 4,55, Natal
+4,54, Ano Novo 4,51 no limite; Inverno 4,79). Aparece no jogador, no painel e na TV. Sugestão:
+tirar a opacidade (ou usar outro sinal de "antigo": tamanho menor, anel) — sem ela todas as
+colunas ficam ≥ 5,0.
+
+**D-BUG-2 (média; é a reclamação do usuário) — cabeçalho do jogador em jogo corta a etapa e o prêmio.**
+Teste: `phase-d-mobile.spec.ts › BUG: player in-game header cuts the current stage name and prize…`.
+Repro: sala em jogo, etapa "Uma linha horizontal", prêmio "Uma cesta de café da manhã bem
+completa", jogador a 360×740 → "Uma linha horizo…" (183 px de texto em 178 px) e "Prêmio: Uma
+cesta de c…" (501 em 178). A 320 px: "Uma linha ho…" (183 em 141); a 390 e 412 px o prêmio
+ainda é cortado (501 em 206/226). `CurrentStage` usa `truncate` nas duas linhas; §12.3 diz
+que nome e prêmio quebram linha nas listas, mas o cabeçalho em jogo (o que o jogador mais
+olha) continua cortando.
+
+**D-BUG-3 (baixa) — alvos de toque de 40 px.**
+Teste: `phase-d-mobile.spec.ts › BUG: tap targets smaller than 44×44…` (360×741). Modelos
+rápidos (`size="sm"`, 40 px de altura) em Criar/Editar, botão de som (`icon-sm`, 40×40) nos
+cabeçalhos do jogador e do painel, abas do painel no celular (40 px). (WCAG 2.5.8 AA pede
+24 px; o critério da casa é 44 px.)
+
+**D-BUG-4 (baixa) — 320 px: o botão de som do jogador cai sozinho numa linha (cabeçalho de 3 linhas).**
+Teste: `phase-d-mobile.spec.ts › BUG: 320 px player header — the sound button drops…`. Com
+qualquer nome sugerido ("Nosso bingo", "Bingo de Natal", "Bingo de Aniversário", "Bingo do
+Arraiá"): voltar 10–54 px, som começa em 60 px (linha própria); a 360 px fica na 1ª linha.
+"‹ Sair da sala" (133 px) + nome (`basis-32`) + som não cabem em 296 px. §12.3 dava isso como
+corrigido.
+
+**D-BUG-5 (média) — jogador da sala A que abre o convite da sala B na mesma aba continua vendo a sala A.**
+Teste: `phase-d-nav.spec.ts › BUG: player in room A who opens the invite of room B in the same tab…`.
+Repro: entrar em A pelo convite; na mesma aba abrir `#/sala/<B>` (colar o link, trocar só o
+`#`) → URL é B, mas a tela é o lobby de A (cabeçalho "Sala A"); nada de formulário de B.
+Passando pelo início antes, funciona. Causa provável: `PlayerPage` guarda `joined` (id da sala
+A) em `useState` e a mesma instância é reaproveitada quando só o `:code` muda.
+
+### Observações (não falham testes; decisão do Tech Lead/UX)
+
+- **O-D1** Nome da sala com 38 caracteres fica em 2 linhas com reticências no cabeçalho do jogador/painel até 390 px ("Bingo do Arraiá da Família…"); o nome inteiro aparece no convite.
+- **O-D2** A 320 px "Cartelas por jogador" quebra em 2 linhas ao lado do contador (10 car./linha, 34 % do cartão). Legível, mas fora do critério de 40 %.
+- **O-D3** Chave do organizador: depois de ligar "Guardei" e sair por "‹ Início", abrir de novo a mesma URL na mesma aba mostra "Guardei" já ligado (o estado sobrevive). Só alcançável por URL/histórico; numa aba nova começa desligado (o C3 usa aba nova para provar a guarda).
+- **O-D4** A 320 px os ícones das dicas "Toque nos números…" e "Aguardando o organizador…" ficam à esquerda, desalinhados do texto centralizado que quebra em 2 linhas.
+- **O-D5** Paisagem 740×360: cabeçalho (60 px) e rodapé (~80 px) fixos deixam ~219 px de 360 para o formulário de Criar/Editar.
+- **O-D6** A saída da TV ("‹ Sair da TV", rodapé) é um link sem `data-testid="back-button"` (as outras telas têm); funciona e é a documentada, mas some junto com o cursor após 5 s.
+- **O-D7** `update_room_config` sem `theme` (cliente antigo editando) volta a sala para `classico` em vez de manter o tema atual — coerente com "opcional → classico", mas um cliente antigo apaga o tema escolhido.
+
+### Critérios desta fase
+
+| Item | Situação |
+|---|---|
+| Tema no servidor (padrão, 8 valores, inválidos, só no lobby, convite sem ser membro, catálogo) | ✔ A |
+| Tema na interface (prévia, convite, jogador, painel, TV, ao vivo sem recarregar, fora da sala neutro, sem cache) | ✔ B1, B2 |
+| Textos da ocasião por tema | ✔ B3 (8/8 saudações e fins) |
+| Contraste ≥ 4,5 / 3 | ✔ exceto **D-BUG-1** ("Últimos" em 4 temas) |
+| Voltar/cancelar com destino explícito em todas as telas, confirmações, sem becos sem saída | ✔ C1–C7, exceto **D-BUG-5** |
+| Celular: sem rolagem horizontal, sem texto cortado nas telas de configuração, rótulos legíveis | ✔ D1/D3; **D-BUG-2** e **D-BUG-4** nas telas de jogo |
+| Alvos de toque ≥ 44 px | ✘ **D-BUG-3** |
+| TV sem sobreposição | ✔ D4 |
+
+### Correções do Tech Lead após a Fase D (26/12)
+
+| Bug | Correção | Teste (agora "regression (D-BUG-n)") |
+|---|---|---|
+| D-BUG-1 contraste "Últimos" | sem `opacity-90` nas bolas antigas | ✔ |
+| D-BUG-2 etapa/prêmio cortados no jogo | `CurrentStage` quebra linha em vez de `truncate` | ✔ |
+| D-BUG-3 alvos de 40 px | botões `sm`/`icon-sm` e abas com 44 px | ✔ |
+| D-BUG-4 som em linha própria a 320 px | nome da sala com `basis-0`; "‹ Sair" curto abaixo de 360 px (nome acessível "Sair da sala") | ✔ |
+| D-BUG-5 convite de outra sala na mesma aba | telas de sala remontam quando o código da URL muda (`ByRoom` em `App.tsx`) | ✔ |
+
+Além disso, o teste `regression (C-BUG-1)` de `manual-marking.test.ts` dependia
+do acaso (a última bola precisava estar na cartela; ~2 % de falha em 10
+tentativas) e virou determinístico: sorteia as 75 bolas sem marcar, confere que
+a sala segue `running` e que a 24ª marcação ganha.
+
+Resultados reais depois das correções (banco local):
+- `npm test`: 227 passaram, 35 pulados.
+- Integração: 87/87 em 6 de 7 execuções; 1 execução teve 1 falha cujo log não
+  foi guardado (não se repetiu nas 5 execuções seguintes).
+- E2E completo (`CI=1 … --retries 0`): **46/46 duas vezes** (8,4 e 7,4 min).
+- Produção: migração `20261226000100_room_theme` aplicada; checksums idênticos ao local.
+

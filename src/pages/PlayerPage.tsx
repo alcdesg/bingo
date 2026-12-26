@@ -326,7 +326,7 @@ function PlayerGame({ roomId, code }: { roomId: string; code: string }) {
           room={room}
           connection={connection}
           className="static"
-          back={<BackButton label={back.label} onClick={leave} />}
+          back={<BackButton label={back.label} shortLabel={back.label === 'Sair da sala' ? 'Sair' : undefined} onClick={leave} />}
           right={<SoundToggle />}
         />
         {playing && (

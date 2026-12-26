@@ -39,7 +39,7 @@ export function RoomHeader({
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-2 gap-y-1.5 px-3 py-1.5 sm:px-4">
         {back}
         <Logo size="sm" showText={false} className="hidden sm:inline-flex" />
-        <div className="min-w-0 flex-1 basis-32">
+        <div className="min-w-0 flex-1 basis-0">
           <p className="line-clamp-2 font-display text-lg leading-tight font-extrabold break-words">
             {room.name}
             {emoji && (

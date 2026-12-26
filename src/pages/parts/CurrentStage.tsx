@@ -24,10 +24,10 @@ export function CurrentStage({
         <p className={cn('text-muted-foreground', lg ? 'text-2xl' : 'text-sm')}>
           Etapa {st.position} de {snapshot.stages.length}
         </p>
-        <p className={cn('font-display leading-tight font-extrabold', lg ? 'text-4xl' : 'text-lg', !lg && 'truncate')}>
+        <p className={cn('font-display leading-tight font-extrabold', lg ? 'text-4xl' : 'text-lg', !lg && 'break-words')}>
           {st.pattern_name}
         </p>
-        <p className={cn('font-bold', lg ? 'text-3xl' : 'text-sm', !lg && 'truncate')}>
+        <p className={cn('font-bold', lg ? 'text-3xl' : 'text-sm', !lg && 'break-words')}>
           Prêmio: <span className="text-primary">{st.prize || '—'}</span>
           {st.status === 'active' && (
             <span className={cn('font-normal text-muted-foreground', lg ? 'text-2xl' : 'text-sm')}>

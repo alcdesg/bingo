@@ -506,38 +506,32 @@ describe('C6. concurrency', () => {
 })
 
 describe('C7. BUG candidates', () => {
-  it('regression (C-BUG-1): manual marking — ball 75 can still be marked and wins (the game does not end on its own)', async () => {
-    // 1 diligent player (marks every drawn number at once), stage "Cartela cheia".
-    // If the card needs the very last ball, the player can never claim it.
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const host = await signIn()
-      const room = await createRoom(host, manual({ stages: [stage({ pattern_key: 'full', allow_repeat_winner: true })] }))
-      const [p] = await joinAll(room.code, users.slice(30, 31))
-      await rpc(host, 'start_game', { p_room_id: room.room_id })
-      const card = (await state(p, room.room_id)).my_cards[0]
-      let seq = 0
-      let won = false
-      let d: DrawResult
-      while (seq < 74 && !won) {
-        d = await draw(host, room.room_id, seq)
-        seq = d.seq
-        const i = card.numbers.indexOf(d.number)
-        if (i >= 0 && i !== 12) won = (await markCell(p, card.id, i)).new_winners > 0
-      }
-      if (won) continue // won before the last ball: not the case under test
-      d = await draw(host, room.room_id, 74)
-      const i = card.numbers.indexOf(d.number)
-      if (i < 0) continue // the last ball is not on the card (the player already won earlier)
-      console.info(`[BUG-75] attempt ${attempt + 1}: ball 75 (${d.number}) is the last missing number; room_status after the draw = ${d.room_status}`)
-      // Expected (rules §3.1: "pode marcar um número antigo a qualquer momento da
-      // partida"; "quem marcar a última casa do padrão ganha na hora"): the player
-      // can still mark ball 75 and wins, as an automatic card would at ball 75.
-      const e = await rpcError(p, 'mark_cell', { p_card_id: card.id, p_index: i, p_marked: true })
-      expect(e?.code ?? 'OK', 'marking ball 75 must be possible').toBe('OK')
-      expect(await winnersOf(room.room_id)).toHaveLength(1)
-      return
+  it('regression (C-BUG-1): manual marking — after ball 75 the game stays open and the last mark still wins (the game does not end on its own)', async () => {
+    // Deterministic: 1 player who marks nothing while all 75 balls are drawn, stage "Cartela cheia".
+    // After ball 75 the room must still be running (manual rooms never auto-finish), and the player
+    // can then mark every cell; the mark that completes the card wins at once.
+    const host = await signIn()
+    const room = await createRoom(host, manual({ stages: [stage({ pattern_key: 'full', allow_repeat_winner: true })] }))
+    const [p] = await joinAll(room.code, users.slice(30, 31))
+    await rpc(host, 'start_game', { p_room_id: room.room_id })
+    const card = (await state(p, room.room_id)).my_cards[0]
+    let seq = 0
+    let d: DrawResult | undefined
+    while (seq < 75) {
+      d = await draw(host, room.room_id, seq)
+      seq = d.seq
     }
-    throw new Error('scenario not reproduced in 10 attempts (the last ball was never the missing number)')
+    expect(d!.room_status, 'room status after ball 75').toBe('running')
+    expect(await winnersOf(room.room_id)).toHaveLength(0)
+    const cells = card.numbers.map((_, i) => i).filter((i) => i !== 12)
+    let newWinners = 0
+    for (const [k, i] of cells.entries()) {
+      const r = await markCell(p, card.id, i)
+      if (k < cells.length - 1) expect(r.new_winners, `mark ${k + 1}/24 does not win yet`).toBe(0)
+      else newWinners = r.new_winners
+    }
+    expect(newWinners, 'the 24th mark completes the card and wins').toBe(1)
+    expect(await winnersOf(room.room_id)).toHaveLength(1)
   }, 120_000)
 })
 

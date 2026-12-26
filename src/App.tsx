@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react'
-import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { HashRouter, Navigate, Route, Routes, useParams } from 'react-router-dom'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ErrorScreen, LoadingScreen } from '@/components/bingo'
@@ -94,10 +94,10 @@ export default function App() {
                   <Route path="/" element={<HomePage />} />
                   <Route path="/criar" element={<CreateRoomPage />} />
                   <Route path="/recuperar" element={<RecoverPage />} />
-                  <Route path="/sala/:code" element={<PlayerPage />} />
-                  <Route path="/sala/:code/chave" element={<HostKeyPage />} />
-                  <Route path="/sala/:code/organizar" element={<HostPage />} />
-                  <Route path="/sala/:code/tv" element={<TvPage />} />
+                  <Route path="/sala/:code" element={<ByRoom render={() => <PlayerPage />} />} />
+                  <Route path="/sala/:code/chave" element={<ByRoom render={() => <HostKeyPage />} />} />
+                  <Route path="/sala/:code/organizar" element={<ByRoom render={() => <HostPage />} />} />
+                  <Route path="/sala/:code/tv" element={<ByRoom render={() => <TvPage />} />} />
                   <Route path="/inicio" element={<Navigate to="/" replace />} />
                   <Route path="*" element={<NotFoundPage />} />
                 </Routes>
@@ -110,4 +110,13 @@ export default function App() {
       <Toaster />
     </TooltipProvider>
   )
+}
+
+/**
+ * Remonta a tela quando só o código da sala muda na URL (ex.: abrir o convite da
+ * sala B estando na sala A, na mesma aba) — nenhum estado da sala A sobrevive.
+ */
+function ByRoom({ render }: { render: () => ReactNode }) {
+  const { code = '' } = useParams()
+  return <Fragment key={code.toUpperCase()}>{render()}</Fragment>
 }

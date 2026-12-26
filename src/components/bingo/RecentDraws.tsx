@@ -32,7 +32,7 @@ export function RecentDraws({ drawn, max = 5, className }: RecentDrawsProps) {
           className={cn(
             'flex size-12 flex-col items-center justify-center rounded-full leading-none text-white shadow-sm',
             COLUMN_BG[columnOf(n)],
-            idx === 0 ? 'ring-3 ring-gold ring-offset-2 ring-offset-background' : 'opacity-90',
+            idx === 0 ? 'ring-3 ring-gold ring-offset-2 ring-offset-background' : '',
           )}
         >
           <span aria-hidden="true" className="text-[0.625rem] font-black">
