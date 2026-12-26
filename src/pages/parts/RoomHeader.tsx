@@ -40,7 +40,7 @@ export function RoomHeader({
         {back}
         <Logo size="sm" showText={false} className="hidden sm:inline-flex" />
         <div className="min-w-0 flex-1 basis-0">
-          <p className="line-clamp-2 font-display text-lg leading-tight font-extrabold break-words">
+          <p className="line-clamp-3 font-display text-lg sm:line-clamp-2 leading-tight font-extrabold break-words">
             {room.name}
             {emoji && (
               <span aria-hidden="true" className="ml-1.5">

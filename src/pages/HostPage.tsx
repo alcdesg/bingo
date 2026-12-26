@@ -430,7 +430,7 @@ function HostDashboard({ s, sync, code, onEdit }: { s: RoomSnapshot; sync: RoomS
       <SharePanel room={room} disabled={disabled} compact={!desktop} />
       {!desktop && <PlayersList snapshot={s} onlineIds={sync.onlinePlayerIds} mutate={sync.mutate} disabled={disabled} />}
       <div className="flex flex-col items-center gap-1">
-        <Button asChild variant="link">
+        <Button asChild variant="link" className="h-auto min-h-11 max-w-full text-center whitespace-normal">
           <Link to={paths.join(code)}>
             <UserIcon aria-hidden="true" /> Jogar também neste aparelho
           </Link>

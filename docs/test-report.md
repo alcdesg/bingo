@@ -683,3 +683,16 @@ Resultados reais depois das correções (banco local):
 - E2E completo (`CI=1 … --retries 0`): **46/46 duas vezes** (8,4 e 7,4 min).
 - Produção: migração `20261226000100_room_theme` aplicada; checksums idênticos ao local.
 
+
+### Deploy do PR #8 barrado pelo CI e corrigido (26/12)
+
+O CI (Ubuntu, fontes do sistema mais largas que as locais) barrou o deploy:
+D1 (2 botões passando da borda a 320 px e nome da sala cortado a 360 px), B3
+(contraste medido no meio de uma animação) e o E2E de marcação manual (até 74
+sorteios pela interface, > 4 min). Reproduzido localmente com as fontes do CI
+(fontconfig rejeitando Inter → DejaVu Sans) e corrigido: botões quebram linha,
+nome da sala até 3 linhas no celular, a medição de contraste espera as
+animações, o E2E de marcação sorteia a parte aleatória pela API (9 s) e o B3
+sorteia até a cartela ter uma marca (antes falhava ~1 % por tema).
+Resultados com as fontes do CI: E2E completo 46/46 e 45/46 (a falha foi o B3
+sem marca, corrigido depois; o arquivo de temas passou 8/8 em seguida).

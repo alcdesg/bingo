@@ -397,7 +397,7 @@ function PlayerGame({ roomId, code }: { roomId: string; code: string }) {
         {playing && (
           <Dialog>
             <DialogTrigger asChild>
-              <Button variant="outline" className="self-center">
+              <Button variant="outline" className="h-auto min-h-11 max-w-full self-center py-2 text-center whitespace-normal">
                 <LayoutGridIcon aria-hidden="true" /> Ver todos os números ({drawnList.length}/75)
               </Button>
             </DialogTrigger>
