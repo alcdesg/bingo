@@ -343,8 +343,16 @@ test('B3 every theme: join screen before joining, welcome text, TV finish text; 
       const lobby = await probeContrast(player.page)
 
       await rpc(api, 'start_game', { p_room_id: room.room_id })
-      for (let i = 0; i < 12; i++) await drawApi(api, room.room_id)
-      await expect(player.page.getByTestId('draw-count')).toHaveText('Bola 12 de 75', { timeout: 15_000 })
+      // 12 balls, then more until the player's card has at least one drawn number (a stamp to
+      // measure): with 12 balls a card has none ~1 % of the time.
+      const cardNums = (await q<{ numbers: number[] }>('select numbers from public.cards where room_id = $1', [room.room_id]))[0].numbers
+      let nDrawn = 0
+      const drawnSet = new Set<number>()
+      while (nDrawn < 12 || !cardNums.some((n) => n !== 0 && drawnSet.has(n))) {
+        drawnSet.add((await drawApi(api, room.room_id)).number)
+        nDrawn++
+      }
+      await expect(player.page.getByTestId('draw-count')).toHaveText(`Bola ${nDrawn} de 75`, { timeout: 15_000 })
       // let the stamp animation finish
       await player.page.waitForTimeout(800)
       const running = await probeContrast(player.page)
@@ -358,7 +366,7 @@ test('B3 every theme: join screen before joining, welcome text, TV finish text; 
       const hostP = await probeContrast(host.page)
 
       await tv.page.goto(url(`/sala/${room.code}/tv?k=${room.viewer_key}`))
-      await expect(tv.page.getByTestId('tv-draw-count')).toHaveText('Bola 12 de 75')
+      await expect(tv.page.getByTestId('tv-draw-count')).toHaveText(`Bola ${nDrawn} de 75`)
       await expect.poll(() => htmlTheme(tv.page)).toBe(k)
       const tvP = await probeContrast(tv.page)
 
