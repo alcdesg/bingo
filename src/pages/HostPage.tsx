@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   FlagIcon,
+  KeyRoundIcon,
   MonitorIcon,
   PauseIcon,
   PencilIcon,
@@ -9,7 +10,7 @@ import {
   ShuffleIcon,
   UserIcon,
 } from 'lucide-react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import type { RoomSnapshot, SnapshotWinner } from '@/types/contracts'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -19,24 +20,37 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { BallDisplay, LoadingScreen, NumberBoard, RecentDraws, SoundToggle, rpcErrorMessage } from '@/components/bingo'
 import { api, errorCode } from '@/lib/api'
 import { normalizeCode, tvLink } from '@/lib/code'
-import { formFromSnapshot, hasErrors, toRpcConfig, validateForm, type FormErrors, type RoomForm } from '@/lib/config'
+import {
+  formFromSnapshot,
+  hasErrors,
+  isFormDirty,
+  toRpcConfig,
+  validateForm,
+  type FormErrors,
+  type RoomForm,
+} from '@/lib/config'
 import { bannerWinners, currentStage, drawnNumbers, nextStage } from '@/lib/game'
 import { getHostKey, getViewerKey } from '@/lib/hostKeys'
+import { backTarget, leaveConfirm, paths } from '@/lib/nav'
 import { newRequestId, retryOnNetwork } from '@/lib/retry'
 import type { PresencePayload } from '@/lib/roomChannel'
 import { useBusy } from '@/hooks/useBusy'
+import { useLeave } from '@/hooks/useLeave'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useReconnectToast } from '@/hooks/useReconnectToast'
 import { useRoomLookup } from '@/hooks/useRoomLookup'
 import { useRoomSync, type RoomSync } from '@/hooks/useRoomSync'
 import { useRoomSounds } from '@/hooks/useSound'
+import { getTheme } from '@/themes/themes'
+import { THEME_PRIORITY, useDocumentTheme } from '@/themes/useDocumentTheme'
+import { BackButton } from './parts/BackButton'
 import { ClaimHostForm } from './parts/ClaimHostForm'
 import { ConfirmDialog } from './parts/ConfirmDialog'
 import { CurrentStage } from './parts/CurrentStage'
 import { PageShell } from './parts/PageShell'
 import { PlayersList } from './parts/PlayersList'
 import { RoomConfigEditor } from './parts/RoomConfigEditor'
-import { RoomError } from './parts/RoomError'
+import { HomeButton, RoomError } from './parts/RoomError'
 import { RoomHeader } from './parts/RoomHeader'
 import { SharePanel } from './parts/SharePanel'
 import { StageList } from './parts/StageList'
@@ -48,9 +62,11 @@ export default function HostPage() {
   const [claimedRoom, setClaimedRoom] = useState<string | null>(null)
   const roomIdForClaim = lookup?.room_id ?? null
   const onClaimed = useCallback(() => setClaimedRoom(roomIdForClaim), [roomIdForClaim])
+  // Fora do painel (pedir a chave, erros), o tema vem do convite; no painel, do snapshot.
+  useDocumentTheme(claimedRoom || lookup?.is_host ? null : lookup?.theme, THEME_PRIORITY.lookup)
 
   if (claimedRoom) return <HostPanel key={claimedRoom} roomId={claimedRoom} code={code} />
-  if (loading) return <LoadingScreen message="Carregando a sala…" />
+  if (loading) return <LoadingScreen message="Carregando a sala…" escape={<HomeButton />} />
   if (error || !lookup) return <RoomError code={error?.code ?? 'unknown'} onRetry={reload} />
   if (lookup.is_host) return <HostPanel key={lookup.room_id} roomId={lookup.room_id} code={code} />
   return <ClaimHost code={code} roomId={lookup.room_id} onClaimed={onClaimed} />
@@ -72,7 +88,7 @@ function ClaimHost({ code, roomId, onClaimed }: { code: string; roomId: string; 
     }
   }, [code, roomId, onClaimed])
 
-  if (trying) return <LoadingScreen message="Conferindo a chave do organizador…" />
+  if (trying) return <LoadingScreen message="Conferindo a chave do organizador…" escape={<HomeButton />} />
   return (
     <PageShell title="Recuperar acesso de organizador" className="flex flex-col gap-4">
       <p className="text-muted-foreground">
@@ -81,7 +97,7 @@ function ClaimHost({ code, roomId, onClaimed }: { code: string; roomId: string; 
       </p>
       <ClaimHostForm code={code} onClaimed={onClaimed} />
       <Button asChild variant="link">
-        <Link to={`/sala/${code}`}>Sou jogador</Link>
+        <Link to={paths.join(code)}>Sou jogador</Link>
       </Button>
     </PageShell>
   )
@@ -96,36 +112,75 @@ function HostPanel({ roomId, code }: { roomId: string; code: string }) {
   const { snapshot: s, connection } = sync
   useReconnectToast(connection)
   useRoomSounds(s, null)
-  const [editing, setEditing] = useState<RoomForm | null>(null)
+  // "Editar etapas e tema" fica no histórico (?etapas): o voltar do navegador volta ao painel.
+  const [params] = useSearchParams()
+  const location = useLocation()
+  const navigate = useNavigate()
+  const editOpen = params.has('etapas')
+  const [editing, setEditing] = useState<{ initial: RoomForm; form: RoomForm } | null>(null)
+  if (editOpen && s && !editing) {
+    const f = formFromSnapshot(s)
+    setEditing({ initial: f, form: f })
+  }
+  if (!editOpen && editing) setEditing(null)
+  useDocumentTheme(editing ? null : s?.room.theme)
+
+  const openEdit = useCallback(
+    () => navigate({ pathname: paths.host(code), search: '?etapas' }, { state: { editFromPanel: true } }),
+    [navigate, code],
+  )
+  const fromPanel = (location.state as { editFromPanel?: boolean } | null)?.editFromPanel === true
+  const closeEdit = useCallback(() => {
+    // Só volta no histórico quando fomos nós que abrimos a edição a partir do painel (destino conhecido).
+    if (fromPanel) navigate(-1)
+    else navigate(paths.host(code), { replace: true })
+  }, [fromPanel, navigate, code])
 
   if (sync.fatal) return <RoomError code={sync.fatal.code} />
   if (!s) {
     if (sync.lastError) return <RoomError code={sync.lastError.code} onRetry={() => void sync.refresh()} />
-    return <LoadingScreen message="Carregando a sala…" />
+    return <LoadingScreen message="Carregando a sala…" escape={<HomeButton />} />
   }
   if (!s.me.is_host) return <RoomError code="not_host" />
   if (editing) {
-    return <EditConfig snapshot={s} sync={sync} form={editing} setForm={setEditing} onDone={() => setEditing(null)} />
+    return (
+      <EditConfig
+        snapshot={s}
+        sync={sync}
+        initial={editing.initial}
+        form={editing.form}
+        setForm={(f) => setEditing({ initial: editing.initial, form: f })}
+        onDone={closeEdit}
+      />
+    )
   }
-  return <HostDashboard s={s} sync={sync} code={code} onEdit={() => setEditing(formFromSnapshot(s))} />
+  return <HostDashboard s={s} sync={sync} code={code} onEdit={openEdit} />
 }
 
 function EditConfig({
   snapshot,
   sync,
+  initial,
   form,
   setForm,
   onDone,
 }: {
   snapshot: RoomSnapshot
   sync: RoomSync
+  initial: RoomForm
   form: RoomForm
   setForm: (f: RoomForm) => void
   onDone: () => void
 }) {
   const [errors, setErrors] = useState<FormErrors | null>(null)
   const [busy, setBusy] = useState(false)
+  const [saved, setSaved] = useState(false)
   const lobby = snapshot.room.status === 'lobby'
+  // A tela inteira mostra o tema escolhido enquanto edita (prévia ao vivo).
+  useDocumentTheme(form.config.theme, THEME_PRIORITY.preview)
+  const back = backTarget('host-edit', { code: snapshot.room.code })
+  const dirty = !saved && lobby && isFormDirty(initial, form)
+  const { leave, dialog } = useLeave(back.to, leaveConfirm('host-edit', { dirty }), { onLeave: onDone })
 
   async function save() {
     const e = validateForm(form, { requireName: false })
@@ -134,7 +189,8 @@ function EditConfig({
     setBusy(true)
     try {
       await sync.mutate(() => api.updateRoomConfig(snapshot.room.id, toRpcConfig(form.config)))
-      toast.success('Etapas salvas!')
+      toast.success('Alterações salvas!')
+      setSaved(true)
       onDone()
     } catch (err) {
       toast.error(rpcErrorMessage(errorCode(err)))
@@ -144,11 +200,11 @@ function EditConfig({
 
   return (
     <PageShell
-      title="Editar etapas"
-      back={null}
+      title="Editar etapas e tema"
+      back={{ label: back.label, onClick: leave }}
       footer={
         <div className="flex gap-2">
-          <Button variant="outline" size="lg" className="flex-1" onClick={onDone} disabled={busy}>
+          <Button variant="outline" size="lg" className="flex-1" onClick={leave} disabled={busy}>
             Cancelar
           </Button>
           <Button size="lg" className="flex-1" onClick={save} disabled={busy || !lobby || sync.actionsDisabled}>
@@ -163,6 +219,7 @@ function EditConfig({
         </Alert>
       )}
       <RoomConfigEditor value={form} onChange={setForm} errors={errors} showName={false} disabled={busy || !lobby} />
+      {dialog}
     </PageShell>
   )
 }
@@ -185,6 +242,10 @@ function HostDashboard({ s, sync, code, onEdit }: { s: RoomSnapshot; sync: RoomS
   const upcoming = nextStage(s)
   const allDrawn = room.last_draw_seq >= 75
   const viewerKey = getViewerKey(code)
+  const hasHostKey = getHostKey(code) !== null
+  const theme = getTheme(room.theme)
+  const back = backTarget('host', { code })
+  const { leave, dialog: leaveDialog } = useLeave(back.to, leaveConfirm('host', { status: room.status }))
 
   const action = (key: BusyKey, fn: () => Promise<unknown>, ok?: string) =>
     run(key, async () => {
@@ -239,7 +300,7 @@ function HostDashboard({ s, sync, code, onEdit }: { s: RoomSnapshot; sync: RoomS
             <PlayIcon aria-hidden="true" /> {busy === 'start' ? 'Começando…' : 'Começar partida'}
           </Button>
           <Button variant="outline" className="w-full" disabled={disabled || busy !== null} onClick={onEdit}>
-            <PencilIcon aria-hidden="true" /> Editar etapas
+            <PencilIcon aria-hidden="true" /> Editar etapas e tema
           </Button>
         </>
       )}
@@ -305,11 +366,11 @@ function HostDashboard({ s, sync, code, onEdit }: { s: RoomSnapshot; sync: RoomS
       )}
       {room.status === 'finished' && (
         <>
-          <Button size="lg" className="w-full" onClick={() => navigate('/criar', { state: { form: formFromSnapshot(s) } })}>
+          <Button size="lg" className="w-full" onClick={() => navigate(paths.create, { state: { form: formFromSnapshot(s) } })}>
             <RotateCcwIcon aria-hidden="true" /> Nova partida com a mesma configuração
           </Button>
           <Button asChild variant="outline" className="w-full">
-            <Link to="/">Voltar ao início</Link>
+            <Link to={paths.home}>Voltar ao início</Link>
           </Button>
         </>
       )}
@@ -325,11 +386,15 @@ function HostDashboard({ s, sync, code, onEdit }: { s: RoomSnapshot; sync: RoomS
           <AlertDescription>Os jogadores estão vendo que o jogo parou.</AlertDescription>
         </Alert>
       )}
-      {winnersNow.length > 0 && <WinnerAnnouncements snapshot={s} winners={winnersNow} showCardButton />}
+      {winnersNow.length > 0 && (
+        <WinnerAnnouncements snapshot={s} winners={winnersNow} showCardButton cheer={theme.texts.cheer} />
+      )}
       {room.status === 'finished' && (
         <div className="flex flex-col gap-1 text-center">
           <p className="font-display text-3xl font-black">Partida encerrada</p>
-          <p className="text-muted-foreground">{drawnList.length} bolas sorteadas. Feliz Natal!</p>
+          <p className="text-muted-foreground">
+            {drawnList.length} bolas sorteadas. {theme.texts.farewell ?? 'Obrigado por jogar!'}
+          </p>
         </div>
       )}
       {room.status !== 'finished' && !desktop && <CurrentStage snapshot={s} size="md" />}
@@ -351,15 +416,27 @@ function HostDashboard({ s, sync, code, onEdit }: { s: RoomSnapshot; sync: RoomS
     </div>
   )
 
+  // A chave fica neste aparelho: dá para ver de novo (e copiar) a qualquer momento.
+  const keyLink = hasHostKey ? (
+    <Button asChild variant="link">
+      <Link to={paths.hostKey(code)} state={{ from: 'panel' }}>
+        <KeyRoundIcon aria-hidden="true" /> Ver chave do organizador
+      </Link>
+    </Button>
+  ) : null
+
   const lobbyArea = (
     <div className="flex flex-col gap-4">
       <SharePanel room={room} disabled={disabled} compact={!desktop} />
       {!desktop && <PlayersList snapshot={s} onlineIds={sync.onlinePlayerIds} mutate={sync.mutate} disabled={disabled} />}
-      <Button asChild variant="link">
-        <Link to={`/sala/${code}`}>
-          <UserIcon aria-hidden="true" /> Jogar também neste aparelho
-        </Link>
-      </Button>
+      <div className="flex flex-col items-center gap-1">
+        <Button asChild variant="link">
+          <Link to={paths.join(code)}>
+            <UserIcon aria-hidden="true" /> Jogar também neste aparelho
+          </Link>
+        </Button>
+        {keyLink}
+      </div>
     </div>
   )
 
@@ -379,6 +456,7 @@ function HostDashboard({ s, sync, code, onEdit }: { s: RoomSnapshot; sync: RoomS
       room={room}
       connection={sync.connection}
       showCode
+      back={<BackButton label={back.label} onClick={leave} />}
       right={
         <>
           <SoundToggle />
@@ -428,6 +506,7 @@ function HostDashboard({ s, sync, code, onEdit }: { s: RoomSnapshot; sync: RoomS
             )}
             {stagesBlock}
             {room.status !== 'lobby' && <SharePanel room={room} disabled={disabled} compact />}
+            {room.status !== 'lobby' && keyLink}
           </div>
           <div className="flex flex-col gap-4">
             {room.status === 'lobby' && actions}
@@ -442,6 +521,7 @@ function HostDashboard({ s, sync, code, onEdit }: { s: RoomSnapshot; sync: RoomS
         </main>
         {finishDialog}
         {cardDialog}
+        {leaveDialog}
       </div>
     )
   }
@@ -467,8 +547,9 @@ function HostDashboard({ s, sync, code, onEdit }: { s: RoomSnapshot; sync: RoomS
             {s.winners.length > 0 && <WinnersSummary snapshot={s} onShowCard={setCardWinner} />}
           </TabsContent>
           {room.status !== 'lobby' && (
-            <TabsContent value="compartilhar">
+            <TabsContent value="compartilhar" className="flex flex-col gap-2">
               <SharePanel room={room} disabled={disabled} compact />
+              {keyLink}
             </TabsContent>
           )}
         </Tabs>
@@ -478,6 +559,7 @@ function HostDashboard({ s, sync, code, onEdit }: { s: RoomSnapshot; sync: RoomS
       </div>
       {finishDialog}
       {cardDialog}
+      {leaveDialog}
     </div>
   )
 }

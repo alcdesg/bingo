@@ -33,15 +33,21 @@ import {
   playerExcludedFromStage,
   plural,
 } from '@/lib/game'
+import { backTarget, leaveConfirm, paths } from '@/lib/nav'
 import { playSound } from '@/lib/sound'
+import { useLeave } from '@/hooks/useLeave'
 import { useOnline } from '@/hooks/useOnline'
 import { useReconnectToast } from '@/hooks/useReconnectToast'
 import { useRoomLookup } from '@/hooks/useRoomLookup'
 import { useRoomSync, type RoomSync } from '@/hooks/useRoomSync'
 import { useRoomSounds } from '@/hooks/useSound'
 import type { PresencePayload } from '@/lib/roomChannel'
+import { getTheme, thanksLine } from '@/themes/themes'
+import { ThemeRibbon } from '@/themes/ThemeRibbon'
+import { THEME_PRIORITY, useDocumentTheme } from '@/themes/useDocumentTheme'
+import { BackButton } from './parts/BackButton'
 import { CurrentStage } from './parts/CurrentStage'
-import { RoomError } from './parts/RoomError'
+import { HomeButton, RoomError } from './parts/RoomError'
 import { RoomHeader } from './parts/RoomHeader'
 import { StageList } from './parts/StageList'
 import { WinnerAnnouncements, WinnersSummary } from './parts/winners'
@@ -50,9 +56,11 @@ export default function PlayerPage() {
   const code = normalizeCode(useParams().code ?? '')
   const { lookup, error, loading, reload } = useRoomLookup(code)
   const [joined, setJoined] = useState<string | null>(null)
+  // Convite: tema da sala (get_room_by_code). No jogo, quem manda é o snapshot.
+  useDocumentTheme(joined || lookup?.is_player ? null : lookup?.theme, THEME_PRIORITY.lookup)
 
   if (joined) return <PlayerGame key={joined} roomId={joined} code={code} />
-  if (loading) return <LoadingScreen message="Carregando a sala…" />
+  if (loading) return <LoadingScreen message="Carregando a sala…" escape={<HomeButton />} />
   if (error || !lookup) return <RoomError code={error?.code ?? 'unknown'} onRetry={reload} />
   if (lookup.is_player) return <PlayerGame key={lookup.room_id} roomId={lookup.room_id} code={code} />
   if (!lookup.accepting_players) {
@@ -65,7 +73,7 @@ function hostLink(lookup: RoomLookup) {
   if (!lookup.is_host) return null
   return (
     <Button asChild size="lg">
-      <Link to={`/sala/${lookup.code}/organizar`}>Ir para o painel</Link>
+      <Link to={paths.host(lookup.code)}>Ir para o painel</Link>
     </Button>
   )
 }
@@ -98,9 +106,18 @@ function JoinForm({ lookup, onJoined }: { lookup: RoomLookup; onJoined: (roomId:
   }
 
   if (fatal) return <RoomError code={fatal} />
+  const back = backTarget('join', { code: lookup.code, isHost: lookup.is_host })
+  const theme = getTheme(lookup.theme)
 
   return (
-    <form onSubmit={submit} className="mx-auto flex min-h-svh w-full max-w-md flex-col gap-6 px-4 pt-8 pb-4" noValidate>
+    <div className="flex min-h-svh flex-col">
+      <header className="pt-[env(safe-area-inset-top)]">
+        <ThemeRibbon />
+        <div className="mx-auto flex w-full max-w-md items-center px-3 py-1.5">
+          <BackButton label={back.label} to={back.to} />
+        </div>
+      </header>
+      <form onSubmit={submit} className="mx-auto flex w-full max-w-md flex-1 flex-col gap-6 px-4 pt-2 pb-4" noValidate>
       <div className="flex justify-center">
         <Logo size="md" />
       </div>
@@ -108,7 +125,12 @@ function JoinForm({ lookup, onJoined }: { lookup: RoomLookup; onJoined: (roomId:
         <p className="text-center text-muted-foreground">Você foi convidado para</p>
         <Card>
           <CardContent className="flex flex-col items-center gap-2 text-center">
-            <h1 className="font-display text-2xl font-black" data-testid="room-name">
+            {theme.decor.emoji && (
+              <span aria-hidden="true" className="text-4xl">
+                {theme.decor.emoji}
+              </span>
+            )}
+            <h1 className="font-display text-2xl leading-tight font-black break-words" data-testid="room-name">
               {lookup.name}
             </h1>
             <StatusPill status={lookup.status} />
@@ -146,6 +168,7 @@ function JoinForm({ lookup, onJoined }: { lookup: RoomLookup; onJoined: (roomId:
         {hostLink(lookup)}
       </div>
     </form>
+    </div>
   )
 }
 
@@ -200,7 +223,11 @@ function PlayerGame({ roomId, code }: { roomId: string; code: string }) {
   const { snapshot: s, connection, stale } = sync
   useReconnectToast(connection)
   useRoomSounds(s, s?.me.player_id ?? null)
+  useDocumentTheme(s?.room.theme)
   const marking = useCellMarking(sync)
+  const isHost = s?.me.is_host ?? false
+  const back = backTarget('player', { code, isHost })
+  const { leave, dialog: leaveDialog } = useLeave(back.to, leaveConfirm('player', { status: s?.room.status, isHost }))
 
   const me = s?.players.find((p) => p.id === s.me.player_id) ?? null
   const meId = me?.id ?? null
@@ -222,7 +249,7 @@ function PlayerGame({ roomId, code }: { roomId: string; code: string }) {
   if (sync.fatal) return <RoomError code={sync.fatal.code} />
   if (!s) {
     if (sync.lastError) return <RoomError code={sync.lastError.code} onRetry={() => void sync.refresh()} />
-    return <LoadingScreen message="Entrando na sala…" />
+    return <LoadingScreen message="Entrando na sala…" escape={<HomeButton />} />
   }
   if (!s.me.player_id) {
     // Host/TV sem cartela nesta sala.
@@ -230,6 +257,7 @@ function PlayerGame({ roomId, code }: { roomId: string; code: string }) {
   }
 
   const room = s.room
+  const theme = getTheme(room.theme)
   const stage = currentStage(s)
   const winnersNow = bannerWinners(s)
   const iWonNow = winnersNow.some((w) => w.player_id === s.me.player_id)
@@ -294,7 +322,13 @@ function PlayerGame({ roomId, code }: { roomId: string; code: string }) {
   return (
     <div className="flex min-h-svh flex-col" aria-busy={stale || undefined}>
       <div className="sticky top-0 z-30">
-        <RoomHeader room={room} connection={connection} className="static" right={<SoundToggle />} />
+        <RoomHeader
+          room={room}
+          connection={connection}
+          className="static"
+          back={<BackButton label={back.label} onClick={leave} />}
+          right={<SoundToggle />}
+        />
         {playing && (
           <div className="border-b bg-background/95 backdrop-blur">
             <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-2">
@@ -315,7 +349,7 @@ function PlayerGame({ roomId, code }: { roomId: string; code: string }) {
         {room.status === 'lobby' && (
           <div className="flex flex-col gap-1">
             <h1 ref={titleRef} tabIndex={-1} className="font-display text-2xl font-black outline-none" data-testid="lobby-title">
-              🎄 Você está dentro, {me?.name}!
+              {theme.texts.welcome(me?.name ?? '')}
             </h1>
             <p className="flex items-center gap-2 text-muted-foreground">
               <SparklesIcon aria-hidden="true" className="size-4 animate-pulse" /> Aguardando o organizador começar…
@@ -339,12 +373,12 @@ function PlayerGame({ roomId, code }: { roomId: string; code: string }) {
             <h1 ref={titleRef} tabIndex={-1} className="font-display text-3xl font-black outline-none">
               Partida encerrada
             </h1>
-            <p className="text-muted-foreground">Obrigado por jogar, {me?.name}! Feliz Natal!</p>
+            <p className="text-muted-foreground">{thanksLine(room.theme, me?.name)}</p>
           </div>
         )}
 
         {winnersNow.length > 0 && (
-          <WinnerAnnouncements snapshot={s} winners={winnersNow} meId={s.me.player_id} />
+          <WinnerAnnouncements snapshot={s} winners={winnersNow} meId={s.me.player_id} cheer={theme.texts.cheer} />
         )}
         {iWonNow && <p className="sr-only">Você ganhou!</p>}
         {excluded && (
@@ -389,10 +423,11 @@ function PlayerGame({ roomId, code }: { roomId: string; code: string }) {
         </p>
         {room.status === 'finished' && (
           <Button asChild size="lg" variant="outline">
-            <Link to="/">Voltar ao início</Link>
+            <Link to={paths.home}>Voltar ao início</Link>
           </Button>
         )}
       </main>
+      {leaveDialog}
     </div>
   )
 }

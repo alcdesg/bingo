@@ -17,16 +17,20 @@ export function StageList({ snapshot, className }: { snapshot: RoomSnapshot; cla
             st.status === 'completed' && 'opacity-75',
           )}
         >
-          <span className="w-5 text-center font-black text-muted-foreground">{st.position}</span>
-          <PatternPreview masks={st.masks} size="sm" />
+          <span className="w-5 shrink-0 text-center font-black text-muted-foreground">{st.position}</span>
+          <PatternPreview masks={st.masks} size="sm" className="shrink-0" />
           <div className="min-w-0 flex-1">
-            <p className="truncate font-bold">{st.pattern_name}</p>
-            <p className="truncate text-sm text-muted-foreground">
+            <p className="leading-snug font-bold break-words">{st.pattern_name}</p>
+            <p className="text-sm leading-snug break-words text-muted-foreground">
               {st.prize || 'Sem prêmio'} · {quotaText(snapshot, st)}
             </p>
+            {st.status === 'active' && <Badge className="mt-1">Agora</Badge>}
+            {st.status === 'completed' && (
+              <Badge variant="gold" className="mt-1">
+                Concluída
+              </Badge>
+            )}
           </div>
-          {st.status === 'active' && <Badge>Agora</Badge>}
-          {st.status === 'completed' && <Badge variant="gold">Concluída</Badge>}
         </li>
       ))}
     </ol>

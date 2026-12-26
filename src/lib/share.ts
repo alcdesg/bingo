@@ -18,10 +18,12 @@ export function canShare(): boolean {
 }
 
 /** Web Share API (celulares); falha silenciosa se o usuário cancelar. */
-export async function shareLink(data: { title: string; text?: string; url?: string }) {
+export async function shareLink(data: { title: string; text?: string; url?: string }): Promise<boolean> {
   try {
     await navigator.share(data)
+    return true
   } catch {
     // cancelado
+    return false
   }
 }

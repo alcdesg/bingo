@@ -1,4 +1,4 @@
-# UX/UI — Bingo de Natal
+# UX/UI — Bingo
 
 Documento do **Agente 01 (UX/UI)**. É a especificação que o Agente 04 (Frontend)
 implementa. Contratos técnicos: `docs/architecture.md` e `src/types/contracts.ts`.
@@ -21,8 +21,13 @@ todos os componentes: `src/components/bingo/Showcase.tsx` (montar em `/#/ui` só
 5. **Legível para avós e crianças.** Texto base 16px, números da cartela ≥ 22px no
    celular, alvos de toque ≥ 44px, frases curtas e sem jargão ("cartela", "número",
    "etapa", "prêmio" — nunca "seq", "stage", "quota").
-6. **Festivo sem exagero.** Cores de Natal contidas, sem neve animada, sem música.
-   Animações curtas (≤ 650 ms) e desligadas com "reduzir movimento".
+6. **Neutro por padrão, festivo por escolha.** A identidade do app é neutra ("Bingo",
+   tema Clássico). A ocasião vem do **tema da sala** (Natal, Páscoa, Festa Junina…, §11):
+   cores, enfeites discretos (padrão de fundo + faixa) e mensagens. Sem neve animada,
+   sem música. Animações curtas (≤ 650 ms) e desligadas com "reduzir movimento".
+7. **Sempre há um caminho de volta dentro do app** (§12): todo cabeçalho fora do
+   início tem "‹ Início"/"‹ Painel"/"‹ Sair da sala" com destino explícito; sair com
+   algo a perder pede confirmação. Ninguém depende do botão do navegador.
 
 ---
 
@@ -47,6 +52,7 @@ todos os componentes: `src/components/bingo/Showcase.tsx` (montar em `/#/ui` só
 | `/#/sala/:code/chave` | Chave do organizador (logo após criar) | organizador |
 | `/#/sala/:code` | Entrar na sala → Lobby → Jogo (mesma rota, muda por estado) | jogador |
 | `/#/sala/:code/organizar` | Painel do organizador | organizador |
+| `/#/sala/:code/organizar?etapas` | Editar etapas e tema (só no lobby; entrada própria no histórico) | organizador |
 | `/#/sala/:code/tv?k=<viewer_key>` | Modo TV | TV |
 | `/#/recuperar` | Recuperar sala com a chave do organizador | organizador |
 | `/#/ui` | Vitrine de componentes (somente dev) | equipe |
@@ -167,10 +173,12 @@ principal. Cada etapa é um `Card` compacto e expansível.
 
 ```
 ┌──────────────────────────────┐
-│ ← Voltar     Criar sala      │
+│ ‹ Início     Criar sala      │
 ├──────────────────────────────┤
 │ Nome da sala                 │
-│ [ Bingo de Natal 2026      ] │  Input, máx. 60, padrão "Bingo de Natal"
+│ [ Nosso bingo              ] │  Input, máx. 60; padrão = nome sugerido do tema
+│ Tema                         │  ThemePicker (rádios, cartões pintados com o
+│ [Clássico✓][🎄 Natal] …      │  próprio tema) + ThemePreview ao vivo (§11)
 │                              │
 │ Cartelas por jogador   [-] 1 [+]  stepper 1..6 (botões icon 44px)
 │ Entrar depois do início   ( )│  allow_late_join (padrão desligado)
@@ -183,7 +191,7 @@ principal. Cada etapa é um `Card` compacto e expansível.
 │                              │
 │ ┌ 1 ─────────────── ↑ ↓ 🗑 ┐ │  Card da etapa; ↑ ↓ = Button icon "Mover para cima/
 │ │ [▦] Uma linha horizontal ▾│ │  baixo" (sem arrastar); 🗑 = "Remover etapa"
-│ │ Prêmio [ Panetone       ] │ │  PatternPreview size="sm" à esquerda do Select
+│ │ Prêmio [ Lembrancinha   ] │ │  PatternPreview size="sm" à esquerda do Select
 │ │ Ganhadores  [-] 1 [+]     │ │  winners_quota 1..50
 │ │ Quem já ganhou pode    ( )│ │  allow_repeat_winner (padrão desligado)
 │ │ ganhar de novo            │ │
@@ -192,11 +200,11 @@ principal. Cada etapa é um `Card` compacto e expansível.
 │ │             empatados     │ │
 │ └───────────────────────────┘ │
 │ ┌ 2 ── Quatro cantos · Chocolate · 1 ganhador ─ ▸ ┐  (recolhida = resumo)
-│ ┌ 3 ── Cartela cheia · Cesta de Natal · 1 ─────── ▸ ┐
+│ ┌ 3 ── Cartela cheia · Prêmio principal · 1 ───── ▸ ┐
 │ [ + Adicionar etapa ]        │  Button outline, máx. 20 etapas
 │                              │
 ═══════════════════════════════
-│ [ Criar sala             ]   │  sticky bottom, size="lg"
+│ [Cancelar] [ Criar sala    ] │  sticky bottom, size="lg"; Cancelar = ‹ Início
 └──────────────────────────────┘
 ```
 
@@ -214,7 +222,12 @@ principal. Cada etapa é um `Card` compacto e expansível.
   "Vai ser jogado: <modelo> (N etapas)" ou "Etapas personalizadas (N etapas)".
   Só edições nas **etapas** pedem confirmação ("Trocar as etapas?"); mexer em
   cartelas, entrada tardia, pausa ou marcação nunca bloqueia o modelo.
-- **Presets** (sugestão de conteúdo):
+- **Cancelar / ‹ Início**: sem mudanças sai direto; com mudanças pergunta
+  "Descartar a nova partida?" (Voltar a editar | Descartar). Recarregar/fechar a aba
+  com mudanças mostra o aviso nativo do navegador.
+- **Presets** (sugestão de conteúdo; prêmios neutros — o tema não muda as etapas):
+  - *Padrão* (id `natal`, mantido por compatibilidade): Uma linha (3) → Quatro cantos (1)
+    → Letra X (1, "Prêmio surpresa") → Cartela cheia (1, "Prêmio principal").
   - *Clássico*: Uma linha (1) → Quatro cantos (1) → Letra X (1) → Cartela cheia (1).
   - *Rápido*: Uma linha (3 ganhadores) → Cartela cheia (1).
   - *Só cartela cheia*: Cartela cheia (1).
@@ -254,7 +267,12 @@ principal. Cada etapa é um `Card` compacto e expansível.
 
 - Copiar → `toast.success('Chave copiada!')`. Falha de clipboard → selecionar o texto
   e `toast('Selecione e copie a chave manualmente.')`.
-- Ao sair sem marcar (voltar do navegador): `Dialog` "Você guardou a chave?".
+- Cabeçalho "‹ Início" (logo após criar) ou "‹ Painel" (aberta pelo painel). Sair sem
+  ter copiado, compartilhado ou marcado "Guardei" → `Dialog` "Você guardou a chave?"
+  (Voltar e guardar | Sair sem guardar) e aviso nativo ao recarregar/fechar a aba.
+  O voltar do navegador não pode ser interceptado com `HashRouter`; por isso a chave
+  continua acessível **neste aparelho** pelo painel: "Ver chave do organizador".
+- A chave é quebrada só entre os grupos (`abcd-<wbr>…`), nunca no meio de um grupo.
 
 ### 5.4 Painel do organizador (`/#/sala/:code/organizar`)
 
@@ -322,6 +340,10 @@ cada linha tem `Button variant="ghost" size="icon"` "Remover {nome}" → Dialog 
 confirmação ("Remover Juju? As cartelas dela serão apagadas."). Removidos aparecem
 riscados com Badge "Removido" (host vê todos).
 
+Cabeçalho do painel: "‹ Início" (em jogo/pausa pede confirmação: a partida continua).
+"Ver chave do organizador" (lobby: abaixo de "Jogar também neste aparelho"; em jogo:
+aba Convite) abre a chave deste aparelho com "‹ Painel".
+
 Encerrar: `Dialog` "Encerrar a partida?" / "Ninguém mais poderá ganhar. Isso não pode
 ser desfeito." / `[Cancelar]` `[Encerrar partida]` (destructive).
 
@@ -344,6 +366,7 @@ ser desfeito." / `[Cancelar]` `[Encerrar partida]` (destructive).
 └──────────────────────────────┘
 ```
 
+- Cabeçalho com "‹ Início" (organizador: "‹ Painel"). Cartão com o emoji do tema.
 - Se `is_player` → pula direto. Se `is_host` → mostrar também `[Ir para o painel]`.
 - `accepting_players=false` → tela "Sala bloqueada" (§6) em vez do formulário.
 - Nome com só espaços → `invalid_name` local antes de enviar.
@@ -353,7 +376,7 @@ ser desfeito." / `[Cancelar]` `[Encerrar partida]` (destructive).
 ```
 ┌──────────────────────────────┐
 ═ [Logo] Natal 2026 (Aguardando início) (● Ao vivo) ═
-│ 🎄 Você está dentro, Juju!   │  h1
+│ 🎄 Você está dentro, Juju!   │  h1 = texto do tema (neutro sem emoji)
 │ Aguardando o organizador     │
 │ começar…                     │  texto + spinner discreto
 │                              │
@@ -451,7 +474,10 @@ no canto (some após 5 s).
   entrar" + código em `text-7xl` + lista de nomes entrando (até 30, colunas).
 - `stage_won`: overlay `WinnerBanner size="lg"` centralizado + `BingoCard size="lg"`
   da cartela vencedora com `winningMask` (alternar entre ganhadores a cada 6 s).
-- `finished`: "Fim de jogo! Feliz Natal!" + ganhadores por etapa.
+- `finished`: "Fim de jogo! <saudação do tema>" (Natal: "Feliz Natal!"; Clássico:
+  "Obrigado por jogar!") + ganhadores por etapa.
+- Botões "‹ Sair da TV" (organizador: "‹ Painel") e "Tela cheia" no canto; somem com o
+  cursor (TV limpa) e voltam ao mexer o mouse/teclado.
 - Desconectado: faixa no rodapé "Reconectando…" — nunca cobrir a bola.
 
 ---
@@ -517,18 +543,21 @@ viram tela inteira (§6).
 
 ## 8. Identidade visual
 
-Tokens em `src/index.css` (CSS variables + `@theme inline` do Tailwind v4):
+Marca neutra: **"Bingo"** + bola de bingo nas cores do tema (`Logo`). `<title>Bingo</title>`.
+Tokens em `src/index.css` (CSS variables + `@theme inline` do Tailwind v4); o `:root`
+guarda o tema **Clássico** (neutro) e cada tema redefine os mesmos tokens (§11).
 
-| Token | Valor | Uso |
+| Token | Clássico | Uso |
 |---|---|---|
-| `background` | `#fbf7ef` creme | fundo |
-| `foreground` | `#1c2621` | texto (15:1) |
-| `primary` | `#1b5e3b` verde-pinheiro | ação principal, padrão ligado |
-| `festive` | `#b3263e` cranberry | "Falta 1!", BINGO!, destaques |
-| `gold` / `gold-soft` | `#e3b23c` / `#fbefc4` | vitória, último número, LIVRE |
-| `muted` / `muted-foreground` | `#f1ebdd` / `#5a6560` | superfícies e texto secundário (5:1) |
-| `destructive` | `#b42318` | erros, offline, encerrar |
+| `background` | `#f6f7f9` | fundo (+ `--theme-pattern`) |
+| `foreground` | `#161a23` | texto (16:1) |
+| `primary` | `#4338ca` índigo | ação principal, padrão ligado |
+| `festive` | `#c0265e` rosa-framboesa | "Falta 1!", BINGO!, destaques |
+| `gold` / `gold-soft` | `#f0b429` / `#fdf3d0` | vitória, último número, LIVRE |
+| `muted` / `muted-foreground` | `#eef0f4` / `#545b69` | superfícies e texto secundário (6,4:1) |
+| `destructive` / `success` / `warning` | `#b42318` / `#17734a` / `#a35400` | estados — iguais em todos os temas |
 | `col-b/i/n/g/o` | `#1d5fb4` `#b4233c` `#17734a` `#a35400` `#6d3fa6` | colunas B I N G O (texto branco ≥ 5,4:1) |
+| `--theme-pattern` / `--theme-ribbon` | — / faixa B-I-N-G-O | decoração do tema (`theme-surface`, `ThemeRibbon`) |
 
 Tipografia: pilha arredondada do sistema (`ui-rounded`, SF Pro Rounded, Nunito
 se instalada, system-ui) — sem webfont (carrega instantâneo). Números com
@@ -583,7 +612,8 @@ Outros textos-padrão: "Link copiado!", "Código copiado!", "Chave copiada!",
 
 ## 10. Acessibilidade
 
-- **Contraste** WCAG AA em todo texto (verificado: tokens acima ≥ 4,5:1).
+- **Contraste** WCAG AA em todo texto, em **todos os temas** (verificado por
+  `src/themes/themes.test.ts`, §11.4).
 - **Toque**: alvos ≥ 44×44 px (`Button` default 44, `Input` 48, `Switch` com área
   expandida, células do `PatternEditor` ≥ 44). Espaço ≥ 8 px entre ações perigosas
   (Encerrar) e a principal (Sortear); Encerrar sempre pede confirmação.
@@ -601,3 +631,166 @@ Outros textos-padrão: "Link copiado!", "Código copiado!", "Chave copiada!",
 - **Idioma**: `<html lang="pt-BR">`.
 - **Sem dependência de gesto** (sem arrastar para reordenar: botões ↑ ↓).
 - **Sem som obrigatório**; nenhuma informação só por áudio.
+
+---
+
+## 11. Temas da sala (26/12/2026)
+
+O organizador escolhe o tema ao criar a sala (ou em "Editar etapas e tema", só no
+lobby). O tema é **dado da sala no banco** (`rooms.theme`, `RoomConfig.theme`,
+`snapshot.room.theme`, `RoomLookup.theme`) — nunca guardado no navegador (§7.1 da
+arquitetura). Telas fora de uma sala (início, criar, recuperar, 404) usam o
+Clássico; na criação, a **prévia** mostra o tema escolhido. Regras, sons e dados
+não mudam com o tema.
+
+### 11.1 Implementação
+
+- Fonte única: `src/themes/themes.ts` (`THEMES`: paleta, decoração, textos;
+  `resolveTheme` → desconhecido/ausente = `classico`).
+- `src/themes/css.ts` gera `[data-theme="<tema>"] { --primary: …; … }` para todos os
+  tokens de `src/index.css` (injetado uma vez em `main.tsx`). Vale em `<html>` (tela
+  toda, incluindo diálogos e toasts em portal) e em qualquer elemento (prévia e
+  cartões do seletor).
+- `useDocumentTheme(theme, prioridade)` põe o tema em `<html data-theme>` enquanto a
+  tela está montada (convite = 1 < snapshot = 2 < prévia ao editar = 3; ao sair volta
+  ao Clássico) e ajusta `<meta name="theme-color">`. Só DOM.
+- Decoração: `--theme-pattern` (SVG/CSS de baixa opacidade no fundo — `body` e
+  `theme-surface`), `--theme-ribbon` (faixa no topo dos cabeçalhos, `ThemeRibbon`) e
+  emoji da ocasião (sempre `aria-hidden`). Cartões, cartelas e diálogos são opacos:
+  o padrão nunca fica atrás de texto pequeno.
+- Componentes: `ThemePicker` (rádios nativos — setas trocam a opção; nome acessível =
+  rótulo do tema; descrição via `aria-describedby`; `data-theme-option=<key>`),
+  `ThemePreview` (`data-testid="theme-preview"`, `data-preview-theme`).
+- Trocar o tema troca o **nome sugerido** da sala só se o organizador ainda não deu
+  um nome próprio.
+
+### 11.2 Temas
+
+| Tema (`key`) | Paleta (primária · festiva · dourado · fundo) | Colunas B I N G O | Decoração | Emoji |
+|---|---|---|---|---|
+| Clássico (`classico`, padrão) | `#4338ca` · `#c0265e` · `#f0b429` · `#f6f7f9` | `#1d5fb4 #b4233c #17734a #a35400 #6d3fa6` | sem padrão; faixa B-I-N-G-O | — |
+| Natal (`natal`) | `#1b5e3b` · `#b3263e` · `#e3b23c` · `#fbf7ef` (a paleta original) | iguais ao Clássico | flocos e brilhos; faixa listrada vermelho/branco/verde | 🎄 |
+| Ano Novo (`ano_novo`) | `#1f2a5c` · `#9d2a6f` · `#e0b13a` · `#f7f6fb` | `#1f5fae #a3246b #0f6e6a #9a5a00 #7a3aa8` | brilhos dourados; faixa degradê azul-noite/dourado | 🥂 |
+| Páscoa (`pascoa`) | `#6a3d9a` · `#b2346d` · `#f2c94c` · `#fbf8fd` | `#3c66b8 #b2336a #257a50 #a0520a #7a45b0` | ovinhos pastel; faixa em listras pastel | 🐣 |
+| Festa Junina (`festa_junina`) | `#a63d12` · `#1d5fa8` · `#f2b632` · `#fdf7ec` | `#1d5fa8 #c0263a #2e7d32 #ad4f06 #7b3fa0` | xadrez bem leve; faixa de bandeirinhas | 🌽 |
+| Verão (`verao`) | `#0b7285` · `#c2410c` · `#fcc419` · `#f3fbfb` | `#1967b3 #c2255c #087f5b #a65000 #6741d9` | sóis e ondinhas; faixa de ondas | ☀️ |
+| Inverno (`inverno`) | `#1d4e89` · `#a3264b` · `#e2b746` · `#f2f6fb` | `#1d5fb4 #a3245d #0f6d68 #93560a #5b45b0` | flocos de neve; faixa de tricô | ❄️ |
+| Aniversário (`aniversario`) | `#c2185b` · `#6d28d9` · `#f6c244` · `#fff8fb` | `#1f63c2 #c2185b #13795b #ad4f06 #7c3aed` | confete; faixa colorida | 🎂 |
+
+Estados (`destructive #b42318`, `success #17734a`, `warning #a35400`) são iguais em
+todos os temas: "Sem conexão" e "Encerrar" significam sempre a mesma coisa.
+
+### 11.3 Textos da ocasião
+
+| Tema | Nome sugerido | Lobby do jogador | Comemoração (banner) | Fim (TV) |
+|---|---|---|---|---|
+| Clássico | Nosso bingo | Você está dentro, Juju! | Que sorte! | Fim de jogo! Obrigado por jogar! |
+| Natal | Bingo de Natal | 🎄 Você está dentro, Juju! | Que presente! | Fim de jogo! Feliz Natal! |
+| Ano Novo | Bingo de Ano Novo | 🥂 Você está dentro, Juju! | Começou o ano com sorte! | Fim de jogo! Feliz Ano Novo! |
+| Páscoa | Bingo de Páscoa | 🐣 Você está dentro, Juju! | Achou o ovo de ouro! | Fim de jogo! Feliz Páscoa! |
+| Festa Junina | Bingo do Arraiá | 🌽 Você está no arraiá, Juju! | Arrasou no arraiá! | Fim de jogo! Viva São João! |
+| Verão | Bingo de Verão | ☀️ Você está dentro, Juju! | Que onda! | Fim de jogo! Bom verão! |
+| Inverno | Bingo de Inverno | ❄️ Você está dentro, Juju! | Esquentou! | Fim de jogo! Fique quentinho! |
+| Aniversário | Bingo de Aniversário | 🎂 Você está dentro, Juju! | Que festa! | Fim de jogo! Parabéns pra você! |
+
+Também por tema: TV no lobby vazio ("Esperando a família entrar…", "…o povo chegar no
+arraiá…", "…os convidados…"), marcador da lista de nomes na TV (emoji ou •), fim no
+jogador ("Obrigado por jogar, Juju! Feliz Natal!") e no painel ("23 bolas sorteadas.
+Feliz Páscoa!"). O texto "Você ganhou!" é o mesmo em todos (seletor de teste).
+
+### 11.4 Contraste (WCAG AA) — resultados
+
+Verificado por `src/themes/themes.test.ts` para 28+ pares por tema (texto/fundo,
+texto/cartão, texto secundário/fundo e `muted`, links/prêmio, BINGO!/banner, LIVRE,
+badges, estados, foco ≥ 3:1) + branco sobre as 5 colunas (≥ 4,5:1, acima do 3:1
+pedido para texto grande) + colunas distinguíveis entre si (ΔE CIE76 ≥ 20 entre
+todas as duplas). O teste também confere que o `:root` de `index.css` = Clássico.
+
+| Tema | Menor razão (par) | texto/fundo | secundário/fundo | branco/primária | branco/festiva | branco/colunas (mín.) | ΔE colunas (mín.) |
+|---|---|---|---|---|---|---|---|
+| Clássico | 4,94 (warning/gold-soft) | 16,2 | 6,37 | 7,90 | 5,71 | 5,49 | 30 |
+| Natal | 4,77 (warning/gold-soft) | 14,6 | 5,67 | 7,75 | 6,43 | 5,49 | 30 |
+| Ano Novo | 4,78 (warning/gold-soft) | 16,3 | 6,32 | 13,60 | 7,01 | 5,47 | 38 |
+| Páscoa | 4,98 (warning/gold-soft) | 15,7 | 6,31 | 7,64 | 5,83 | 5,28 | 31 |
+| Festa Junina | 4,79 (warning/gold-soft) | 15,4 | 6,21 | 6,37 | 6,45 | 5,13 | 35 |
+| Verão | 4,65 (festiva/gold-soft) | 14,4 | 6,04 | 5,59 | 5,18 | 5,00 | 54 |
+| Inverno | 4,77 (warning/gold-soft) | 14,8 | 5,97 | 8,39 | 7,15 | 5,87 | 26 |
+| Aniversário | 4,88 (warning/gold-soft) | 16,4 | 6,46 | 5,87 | 7,10 | 5,37 | 55 |
+
+Fora do teste (pendente, igual ao que já existia): a borda dos campos (`--input`)
+fica abaixo de 3:1 contra o fundo em todos os temas; os campos têm rótulo visível e
+fundo branco, mas vale escurecer a borda numa próxima rodada.
+
+---
+
+## 12. Navegação e revisão de CX (26/12/2026)
+
+Regras: toda tela fora do início tem um controle de voltar **no cabeçalho**
+(`BackButton`: "‹" + destino escrito), com destino **explícito** pelo roteador
+(`src/lib/nav.ts`: `backTarget`, `leaveConfirm`). Nunca `history.back()` para um
+lugar desconhecido — a única volta no histórico é fechar "Editar etapas e tema", que
+o próprio painel abriu (destino conhecido). Sair com algo a perder pede confirmação
+e liga o aviso nativo ao recarregar/fechar a aba (`useLeave`/`useBeforeUnload`).
+O `HashRouter` não permite bloquear o voltar do navegador; por isso os fluxos com
+perda (chave) têm uma rede de segurança (a chave pode ser vista de novo no painel).
+
+### 12.1 Destinos
+
+| Tela | Controle | Destino | Confirmação |
+|---|---|---|---|
+| Início | — | — | — |
+| Criar sala | "‹ Início" + "Cancelar" (rodapé) | `/` | se o formulário mudou: "Descartar a nova partida?" |
+| Chave do organizador (após criar) | "‹ Início"; "Continuar para a sala" | `/` ; painel (replace) | se não copiou/compartilhou/marcou "Guardei": "Você guardou a chave?" |
+| Chave do organizador (pelo painel) | "‹ Painel" | painel | — (já guardada) |
+| Recuperar acesso | "‹ Início" | `/` | — |
+| Pedir a chave (painel sem acesso) | "‹ Início"; "Sou jogador" | `/` ; `/sala/:code` | — |
+| Convite (entrar) | "‹ Início" (organizador: "‹ Painel") | `/` ou painel | — |
+| Jogador (lobby/jogo/pausa) | "‹ Sair da sala" | `/` | "Sair da sala?" (continua inscrito; volta pelo link ou "Minhas salas") |
+| Jogador (encerrada) | "‹ Sair da sala" + "Voltar ao início" | `/` | — |
+| Jogador que é o organizador | "‹ Painel" | painel | — |
+| Painel (lobby/encerrada) | "‹ Início" | `/` | — |
+| Painel (em jogo/pausa) | "‹ Início" | `/` | "Voltar ao início?" (a partida continua; volta por "Minhas salas") |
+| Editar etapas e tema | "‹ Painel" + "Cancelar" | painel | se mudou: "Descartar as alterações?" |
+| TV | "‹ Sair da TV" (organizador: "‹ Painel"), some com o cursor | `/` ou painel | — |
+| 404 / erros de sala | "Voltar ao início" (+ "Tentar novamente" quando faz sentido) | `/` | — |
+| Carregando (> 8 s) | "Voltar ao início" aparece | `/` | — |
+
+### 12.2 Auditoria de CX
+
+| Tela | Problema encontrado | Correção / status |
+|---|---|---|
+| Criar sala | Sem cancelar; só a seta do topo, sem confirmação (perdia tudo) | **Corrigido**: "Cancelar" no rodapé + "‹ Início"; confirma se mudou; aviso ao recarregar |
+| Criar sala | Identidade de Natal fixa (nome "Bingo de Natal", prêmios Panetone/Cesta de Natal) | **Corrigido**: nome/prêmios neutros, tema escolhido na própria tela com prévia |
+| Todas as telas | Seta "←" sem texto: não diz para onde vai | **Corrigido**: "‹ Início", "‹ Painel", "‹ Sair da sala", "‹ Sair da TV" |
+| Chave do organizador | Sem voltar nem aviso; perder a chave era fácil | **Corrigido**: confirmação "Você guardou a chave?" até copiar/compartilhar/marcar; aviso ao recarregar; "Ver chave do organizador" no painel (este aparelho) |
+| Chave do organizador | Chave quebrava no meio de um grupo (`8e2` / `8-c875`) | **Corrigido**: quebra só entre grupos |
+| Convite (entrar) | Sem saída além do navegador | **Corrigido**: "‹ Início" (organizador: "‹ Painel") |
+| Jogador | Única saída era o logo (escondido, sem aviso) | **Corrigido**: "‹ Sair da sala" com confirmação explicando que continua inscrito |
+| Painel | Única saída era o logo; nada dizia que a partida continua | **Corrigido**: "‹ Início" com confirmação em jogo/pausa |
+| Editar etapas | Sem voltar no topo; "Cancelar" descartava sem perguntar; o voltar do navegador saía do painel | **Corrigido**: "‹ Painel", confirmação se mudou, `?etapas` no histórico (voltar do navegador = painel) |
+| TV | Sem saída (só fechar a aba) | **Corrigido**: "‹ Sair da TV"/"‹ Painel" junto de "Tela cheia" |
+| Carregando | Tela de carregamento sem saída se a rede trava | **Corrigido**: "Voltar ao início" depois de 8 s |
+| Erro "não é organizador" | Título genérico "Algo deu errado" | **Corrigido**: "Só o organizador abre o painel" |
+| Ações destrutivas | Encerrar e remover jogador já confirmavam | OK (mantido) |
+| Voltar do navegador na chave | Não dá para bloquear com `HashRouter` | **Mitigado** (aviso ao recarregar + chave visível no painel). Pendente: migrar para data router (`useBlocker`) se quiser bloquear |
+| Jogador "sair de verdade" | Não existe RPC para sair da sala | **Pendente (backend)**: hoje "Sair da sala" só sai da tela; o jogador continua inscrito |
+| Painel → "Nova partida com a mesma configuração" | Leva o tema junto | OK |
+
+### 12.3 Celular estreito (360 / 390 / 320 px e paisagem 740×360)
+
+Medido com Playwright (`scrollWidth <= innerWidth` em todas as telas abaixo, antes e
+depois: sem rolagem horizontal). Problemas de leitura encontrados e corrigidos:
+
+| Tela / parte | Antes | Depois |
+|---|---|---|
+| Etapas (cartão recolhido) | Nome cortado em 1 letra ("U…", "Q…") a 360 px e sumindo a 320 px: setas e lixeira espremiam o texto | Nome e resumo inteiros (quebram linha); ↑ ↓ 🗑 numa linha própria abaixo, no celular; numa linha só a partir de `sm` |
+| Opções com chave (Entrar depois, Pausar, Marcação manual) | Ajuda espremida ao lado da chave (2–3 palavras por linha) | Rótulo + chave na mesma linha; ajuda em largura total embaixo; chave alinhada ao rótulo |
+| Padrão (etapa aberta) | Miniatura do padrão achatada a 320 px; nome do padrão cortado no seletor | No celular a miniatura grande some (o seletor e o cabeçalho da etapa já mostram o desenho); seletor em largura total |
+| Seletor de tema (novo) | 1ª versão quebrava "Aniversário" no meio a 320/360 px | Emoji e ✓ foram para a linha das cores; bolinhas B-I-N-G-O encolhem com o cartão; nomes inteiros em 2 colunas até 320 px |
+| Cabeçalho das salas (jogador/painel) | Botão de som sozinho numa 3ª linha | 1ª linha: voltar · nome · som; 2ª linha: estado e conexão |
+| Etapas e prêmios (lobby do jogador, painel) | Nome e prêmio truncados ("Uma linha horiz…") | Texto quebra linha; selo "Agora/Concluída" abaixo |
+| Chave do organizador | Título sem margem; chave quebrada no meio | Cabeçalho com "‹ Início"; quebra entre grupos; "Guardei" num cartão com alvo grande |
+| Início | Link "perdi o acesso" podia estourar | Quebra linha, alvo ≥ 44 px |
+
+Capturas (fora do repositório): `mobile/before` e `mobile/after` da sessão de UX, a
+360 e 320 px, com `overflow.txt` (36/36 medições sem rolagem horizontal).

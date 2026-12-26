@@ -10,6 +10,8 @@ export interface WinnerBannerProps {
   tieSize?: number
   /** Tamanho grande para o modo TV. */
   size?: 'md' | 'lg'
+  /** Comemoração do tema da sala (ex.: "Que presente!"). */
+  cheer?: string
   className?: string
 }
 
@@ -20,6 +22,7 @@ export function WinnerBanner({
   cardNo,
   tieSize,
   size = 'md',
+  cheer,
   className,
 }: WinnerBannerProps) {
   const lg = size === 'lg'
@@ -38,6 +41,11 @@ export function WinnerBanner({
       <p className={cn('font-display font-black tracking-widest text-festive', lg ? 'text-6xl' : 'text-3xl')}>
         BINGO!
       </p>
+      {cheer && (
+        <p data-slot="winner-cheer" className={cn('font-display font-extrabold text-primary', lg ? 'text-3xl' : 'text-base')}>
+          {cheer}
+        </p>
+      )}
       <p className={cn('font-display leading-tight font-black break-words text-foreground', lg ? 'text-7xl' : 'text-2xl')}>
         {playerName}
       </p>

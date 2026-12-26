@@ -6,10 +6,12 @@ import { RoomConfigEditor } from './RoomConfigEditor'
 
 let latest: RoomForm | null = null
 
-function Harness() {
+function Harness({ showName = true, showPreview = true }: { showName?: boolean; showPreview?: boolean }) {
   const [form, setForm] = useState<RoomForm>(defaultForm)
   return (
     <RoomConfigEditor
+      showName={showName}
+      showPreview={showPreview}
       value={form}
       onChange={(f) => {
         latest = f
@@ -27,9 +29,9 @@ function preset(name: RegExp) {
 describe('RoomConfigEditor presets', () => {
   it('shows the selected preset (aria-pressed) and what will be played', () => {
     render(<Harness />)
-    expect(preset(/Natal/)).toHaveAttribute('aria-pressed', 'true')
+    expect(preset(/^Padrão/)).toHaveAttribute('aria-pressed', 'true')
     expect(preset(/Só cartela cheia/)).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByTestId('preset-current')).toHaveTextContent('Natal (padrão) (4 etapas)')
+    expect(screen.getByTestId('preset-current')).toHaveTextContent('Vai ser jogado: Padrão (4 etapas)')
   })
 
   it('bug: toggling room options must not block the preset (applied without a confirmation)', () => {
@@ -42,7 +44,7 @@ describe('RoomConfigEditor presets', () => {
     expect(latest?.config.stages.map((s) => s.pattern_key)).toEqual(['full'])
     expect(latest?.config).toMatchObject({ auto_pause_on_win: false, allow_late_join: true, manual_marking: true })
     expect(preset(/Só cartela cheia/)).toHaveAttribute('aria-pressed', 'true')
-    expect(preset(/Natal/)).toHaveAttribute('aria-pressed', 'false')
+    expect(preset(/^Padrão/)).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByTestId('preset-current')).toHaveTextContent('Só cartela cheia (1 etapa)')
   })
 
@@ -63,5 +65,46 @@ describe('RoomConfigEditor presets', () => {
     render(<Harness />)
     expect(screen.getByRole('switch', { name: /Marcação manual/ })).toHaveAttribute('aria-checked', 'false')
     expect(screen.getByText(/Cada jogador toca nos números que saírem para marcar/)).toBeInTheDocument()
+  })
+})
+
+describe('RoomConfigEditor theme picker', () => {
+  it('radio group with every theme, classico checked by default, live preview', () => {
+    render(<Harness />)
+    const radios = within(screen.getByTestId('theme-picker')).getAllByRole('radio')
+    expect(radios).toHaveLength(8)
+    expect(screen.getByRole('radio', { name: 'Clássico' })).toBeChecked()
+    expect(screen.getByTestId('theme-preview')).toHaveAttribute('data-preview-theme', 'classico')
+    expect(screen.getByText('Prévia: tema Clássico')).toBeInTheDocument()
+  })
+
+  it('choosing a theme updates the form, the preview and the suggested room name', () => {
+    render(<Harness />)
+    expect(screen.getByLabelText('Nome da sala')).toHaveValue('Nosso bingo')
+    fireEvent.click(screen.getByRole('radio', { name: 'Páscoa' }))
+    expect(latest?.config.theme).toBe('pascoa')
+    expect(latest?.name).toBe('Bingo de Páscoa')
+    expect(screen.getByRole('radio', { name: 'Páscoa' })).toBeChecked()
+    expect(screen.getByTestId('theme-preview')).toHaveAttribute('data-preview-theme', 'pascoa')
+    expect(screen.getByTestId('theme-preview').querySelector('[data-theme="pascoa"]')).not.toBeNull()
+    // a name the organizer typed is never overwritten
+    fireEvent.change(screen.getByLabelText('Nome da sala'), { target: { value: 'Bingo da Vó' } })
+    fireEvent.click(screen.getByRole('radio', { name: 'Natal' }))
+    expect(latest?.config.theme).toBe('natal')
+    expect(latest?.name).toBe('Bingo da Vó')
+  })
+
+  it('theme does not touch the stages/preset selection', () => {
+    render(<Harness />)
+    fireEvent.click(screen.getByRole('radio', { name: 'Festa Junina' }))
+    expect(screen.queryByText('Trocar as etapas?')).toBeNull()
+    expect(preset(/^Padrão/)).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('edit mode (no name field): no preview card, theme still selectable', () => {
+    render(<Harness showName={false} showPreview={false} />)
+    expect(screen.queryByTestId('theme-preview')).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: 'Inverno' }))
+    expect(latest?.config.theme).toBe('inverno')
   })
 })

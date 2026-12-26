@@ -1,7 +1,9 @@
-# Bingo de Natal
+# Bingo
 
 Bingo multiplayer em tempo real para jogar com a família (ou com quem você
 quiser) — cada pessoa no seu celular, todos vendo o mesmo número ao mesmo tempo.
+Visual neutro por padrão, com **temas por ocasião** (Natal, Ano Novo, Páscoa,
+Festa Junina, Verão, Inverno, Aniversário) escolhidos pelo organizador.
 O organizador cria a sala, compartilha um link e sorteia; as cartelas se
 marcam sozinhas e o servidor valida os ganhadores.
 
@@ -25,6 +27,10 @@ marcam sozinhas e o servidor valida os ganhadores.
   recuperado do servidor.
 - Modo TV/apresentação para mostrar o sorteio numa tela grande.
 - Chave do organizador para continuar a partida em outro aparelho.
+- Temas por sala (cores, enfeites discretos e mensagens da ocasião), iguais em
+  todos os aparelhos e na TV; contraste WCAG AA verificado em todos.
+- Navegação dentro do app: "voltar"/"cancelar" em todas as telas, com
+  confirmação quando há algo a perder (sem depender do botão do navegador).
 
 ## Stack
 

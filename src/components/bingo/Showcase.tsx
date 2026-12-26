@@ -167,7 +167,7 @@ export default function Showcase() {
       </Section>
 
       <Section title="Ganhadores">
-        <WinnerBanner playerName="Vó Maria" prize="Panetone" patternName="Uma linha" cardNo={12} className="max-w-md" />
+        <WinnerBanner playerName="Vó Maria" prize="Caixa de bombons" patternName="Uma linha" cardNo={12} className="max-w-md" />
         <WinnerBanner playerName="Joãozinho" prize="Chocolate" patternName="Quatro cantos" cardNo={3} tieSize={2} className="max-w-md" />
         <WinnerBanner playerName="Tia Ana" prize="" patternName="Cartela cheia" className="max-w-md" />
       </Section>
