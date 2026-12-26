@@ -444,11 +444,13 @@ describe('security: no secret ever leaves the server', () => {
       [
         'allow_late_join', 'auto_pause_on_win', 'cards_per_player', 'code', 'created_at', 'created_by', 'current_stage_id',
         'finished_at', 'id', 'last_draw_number', 'last_draw_seq', 'manual_marking', 'name', 'pause_reason', 'started_at',
-        'status', 'version',
+        'status', 'theme', 'version',
       ].sort(),
     )
     // the new column (20261225000100) is a plain boolean setting, not a secret
     expect(typeof subs[1].events[0].raw.manual_marking).toBe('boolean')
+    // the theme column (20261226000100) is a plain enum-like setting, not a secret
+    expect(subs[1].events[0].raw.theme).toBe('classico')
     // the raw keys are not even in the host-readable audit log
     const audit = JSON.stringify((await host.client.from('audit_log').select('*').eq('room_id', rm.room_id)).data)
     expect(audit.includes(rm.host_key)).toBe(false)

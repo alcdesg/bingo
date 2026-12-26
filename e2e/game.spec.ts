@@ -64,7 +64,7 @@ test('full game: create (custom pattern) → 5 players + TV → draws in sync �
     expect(stages.map((s) => [s.pattern_key, s.prize])).toEqual([
       ['custom', 'Bombom'],
       ['line_h', 'Lembrancinha'],
-      ['full', 'Cesta de Natal'],
+      ['full', 'Prêmio principal'], // renamed 26/12 (neutral identity; was 'Cesta de Natal')
     ])
     expect(stages[0].masks.map(Number)).toEqual([1]) // only "Linha 1, coluna B"
 
@@ -174,7 +174,9 @@ test('full game: create (custom pattern) → 5 players + TV → draws in sync �
       await expect(d.page.getByRole('heading', { name: 'Partida encerrada' })).toBeVisible()
       await expect(d.page.getByText(winner!.player_name).first()).toBeVisible()
     }
-    await expect(tv.page.getByText('Fim de jogo! Feliz Natal!')).toBeVisible()
+    // 26/12: default theme is classico → neutral farewell; the Christmas one only in the natal theme
+    await expect(tv.page.getByText('Fim de jogo! Obrigado por jogar!')).toBeVisible()
+    await expect(tv.page.getByText('Feliz Natal')).toHaveCount(0)
     expect((await q<{ status: string }>('select status from public.rooms where id = $1', [roomId]))[0].status).toBe(
       'finished',
     )

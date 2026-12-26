@@ -11,6 +11,8 @@ import { Logo, StatusPill, rpcErrorMessage } from '@/components/bingo'
 import { api, errorCode } from '@/lib/api'
 import { isValidCode, normalizeCode } from '@/lib/code'
 import { getViewerKey } from '@/lib/hostKeys'
+import { THEME_KEYS, THEMES } from '@/themes/themes'
+import { ThemeRibbon } from '@/themes/ThemeRibbon'
 
 const ROLE_LABEL: Record<RoomRole, string> = { host: 'Organizador', player: 'Jogador', viewer: 'TV' }
 
@@ -61,11 +63,21 @@ export default function HomePage() {
   }
 
   return (
-    <main className="mx-auto flex min-h-svh w-full max-w-md flex-col gap-8 px-4 pt-[max(2rem,env(safe-area-inset-top))] pb-8">
+    <div className="flex min-h-svh flex-col">
+    <ThemeRibbon />
+    <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-8 px-4 pt-[max(2rem,env(safe-area-inset-top))] pb-8">
       <div className="flex flex-col items-center gap-3 text-center">
         <Logo size="lg" />
-        <h1 className="sr-only">Bingo de Natal</h1>
-        <p className="text-lg text-muted-foreground">Bingo para a família jogar junto, cada um no celular.</p>
+        <h1 className="sr-only">Bingo</h1>
+        <p className="text-lg text-balance text-muted-foreground">
+          Bingo em tempo real para jogar junto, cada um no seu celular.
+        </p>
+        <p className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+          <span>Com temas para cada ocasião</span>
+          <span aria-hidden="true" className="tracking-widest">
+            {THEME_KEYS.map((k) => THEMES[k].decor.emoji).join('')}
+          </span>
+        </p>
       </div>
 
       <Button asChild size="lg" className="w-full">
@@ -136,9 +148,10 @@ export default function HomePage() {
         </section>
       )}
 
-      <Button asChild variant="link" className="mt-auto">
+      <Button asChild variant="link" className="mt-auto h-auto min-h-11 text-center whitespace-normal">
         <Link to="/recuperar">Sou o organizador e perdi o acesso</Link>
       </Button>
     </main>
+    </div>
   )
 }

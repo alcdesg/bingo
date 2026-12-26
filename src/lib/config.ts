@@ -1,6 +1,7 @@
 /** Configuração de sala: padrão, modelos rápidos, validação local e conversões. */
 import type { PatternKey, RoomConfig, RoomSnapshot, StageConfig, TieRule } from '@/types/contracts'
 import { FREE_CELL, patternDefaultName, validateMask } from '@/engine'
+import { DEFAULT_THEME, THEMES, resolveTheme } from '@/themes/themes'
 
 export const MAX_STAGES = 20
 export const MAX_QUOTA = 50
@@ -18,13 +19,14 @@ export function stage(
 
 export const PRESETS: { id: string; label: string; stages: () => StageConfig[] }[] = [
   {
+    // id mantido ('natal') por compatibilidade com os testes E2E (data-preset="natal").
     id: 'natal',
-    label: 'Natal (padrão)',
+    label: 'Padrão',
     stages: () => [
       stage('line_h', 'Lembrancinha', 3, false),
       stage('four_corners', 'Chocolate', 1, false),
-      stage('letter_x', 'Panetone', 1, false),
-      stage('full', 'Cesta de Natal', 1, true),
+      stage('letter_x', 'Prêmio surpresa', 1, false),
+      stage('full', 'Prêmio principal', 1, true),
     ],
   },
   {
@@ -33,16 +35,16 @@ export const PRESETS: { id: string; label: string; stages: () => StageConfig[] }
     stages: () => [
       stage('line_h', 'Lembrancinha'),
       stage('four_corners', 'Chocolate'),
-      stage('letter_x', 'Panetone'),
-      stage('full', 'Cesta de Natal', 1, true),
+      stage('letter_x', 'Prêmio surpresa'),
+      stage('full', 'Prêmio principal', 1, true),
     ],
   },
   {
     id: 'rapido',
     label: 'Rápido',
-    stages: () => [stage('line_h', 'Lembrancinha', 3), stage('full', 'Cesta de Natal', 1, true)],
+    stages: () => [stage('line_h', 'Lembrancinha', 3), stage('full', 'Prêmio principal', 1, true)],
   },
-  { id: 'cheia', label: 'Só cartela cheia', stages: () => [stage('full', 'Cesta de Natal', 1, true)] },
+  { id: 'cheia', label: 'Só cartela cheia', stages: () => [stage('full', 'Prêmio principal', 1, true)] },
 ]
 
 function sameStage(a: StageConfig, b: StageConfig): boolean {
@@ -82,12 +84,13 @@ export interface RoomForm {
 
 export function defaultForm(): RoomForm {
   return {
-    name: 'Bingo de Natal',
+    name: THEMES[DEFAULT_THEME].texts.defaultRoomName,
     config: {
       cards_per_player: 1,
       allow_late_join: false,
       auto_pause_on_win: true,
       manual_marking: false,
+      theme: DEFAULT_THEME,
       stages: PRESETS[0].stages(),
     },
   }
@@ -102,6 +105,7 @@ export function formFromSnapshot(s: RoomSnapshot): RoomForm {
       allow_late_join: s.room.allow_late_join,
       auto_pause_on_win: s.room.auto_pause_on_win,
       manual_marking: s.room.manual_marking ?? false,
+      theme: resolveTheme(s.room.theme),
       stages: s.stages.map((st) => ({
         pattern_key: st.pattern_key,
         pattern_name: st.pattern_name === patternDefaultName(st.pattern_key) ? '' : st.pattern_name,
@@ -156,6 +160,7 @@ export function toRpcConfig(config: RoomConfig): RoomConfig {
     allow_late_join: config.allow_late_join,
     auto_pause_on_win: config.auto_pause_on_win,
     manual_marking: Boolean(config.manual_marking),
+    theme: resolveTheme(config.theme),
     stages: config.stages.map((st) => ({
       ...st,
       pattern_name: st.pattern_name.trim(),
@@ -163,4 +168,12 @@ export function toRpcConfig(config: RoomConfig): RoomConfig {
       custom_mask: st.pattern_key === 'custom' ? st.custom_mask : null,
     })),
   }
+}
+
+/** O formulário mudou em relação ao inicial (para perguntar antes de descartar)? */
+export function isFormDirty(initial: RoomForm, current: RoomForm): boolean {
+  return (
+    initial.name.trim() !== current.name.trim() ||
+    JSON.stringify(toRpcConfig(initial.config)) !== JSON.stringify(toRpcConfig(current.config))
+  )
 }

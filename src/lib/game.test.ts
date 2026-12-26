@@ -27,7 +27,7 @@ function snap(over: Partial<RoomSnapshot> = {}): RoomSnapshot {
     server_time: '',
     room: {
       id: 'r', code: 'ABC234', name: 'Natal', status: 'running', pause_reason: null, version: 10, cards_per_player: 1,
-      allow_late_join: false, auto_pause_on_win: true, manual_marking: false, current_stage_id: 's1', last_draw_seq: 6, last_draw_number: 9,
+      allow_late_join: false, auto_pause_on_win: true, manual_marking: false, theme: 'classico', current_stage_id: 's1', last_draw_seq: 6, last_draw_number: 9,
       created_at: '', started_at: '', finished_at: null,
     },
     me: { user_id: 'u', role: 'player', is_host: false, player_id: 'p1' },

@@ -22,6 +22,7 @@ const TITLES: Partial<Record<ApiErrorCode, string>> = {
   network: 'Não foi possível carregar',
   unknown: 'Não foi possível carregar',
   not_member: 'Você não está nesta sala',
+  not_host: 'Só o organizador abre o painel',
   invalid_key: 'Chave inválida',
 }
 

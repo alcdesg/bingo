@@ -34,7 +34,9 @@ test.afterAll(async () => {
   await closeDb()
 })
 
-const GAME_WORDS = /"(draws|cards|numbers|last_draw_seq|last_draw_number|winners|stages|snapshot|players)"/
+// 26/12: the room theme is game data too (rooms.theme) — never cached in the browser
+const GAME_WORDS = /"(draws|cards|numbers|last_draw_seq|last_draw_number|winners|stages|snapshot|players|theme)"/
+const THEME_VALUES = /\b(classico|natal|ano_novo|pascoa|festa_junina|verao|inverno|aniversario)\b/
 
 function trackRpc(page: Page) {
   const reqs: Request[] = []
@@ -78,9 +80,11 @@ test('after a game: only auth session + organizer keys in storage, no game state
       }
       for (const [k, v] of Object.entries(s.ls)) {
         expect(GAME_WORDS.test(v), `${d.label}: localStorage[${k}] looks like game state`).toBe(false)
+        expect(THEME_VALUES.test(k) || (!k.startsWith('sb-') && THEME_VALUES.test(v)), `${d.label}: localStorage[${k}] holds a theme`).toBe(false)
         for (const n of db) expect(v.includes(`[${n},`) || v.includes(`,${n}]`), `${d.label}: ${k} holds a number list`).toBe(false)
       }
       expect(Object.keys(s.ss).filter((k) => !k.startsWith('sb-')), `${d.label}: sessionStorage`).toEqual([])
+      for (const [k, v] of Object.entries(s.ss)) expect(GAME_WORDS.test(v) || THEME_VALUES.test(k), `${d.label}: sessionStorage[${k}]`).toBe(false)
       expect(s.idb, `${d.label}: IndexedDB databases`).toEqual([])
       expect(s.cacheKeys, `${d.label}: Cache Storage`).toEqual([])
       expect(s.sw, `${d.label}: service workers`).toBe(0)

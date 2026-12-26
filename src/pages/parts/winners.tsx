@@ -66,12 +66,15 @@ export function WinnerAnnouncements({
   meId,
   showCardButton = false,
   size = 'md',
+  cheer,
 }: {
   snapshot: RoomSnapshot
   winners: SnapshotWinner[]
   meId?: string | null
   showCardButton?: boolean
   size?: 'md' | 'lg'
+  /** Comemoração do tema ("Que presente!"), dentro do banner. */
+  cheer?: string
 }) {
   const [open, setOpen] = useState<SnapshotWinner | null>(null)
   if (winners.length === 0) return null
@@ -94,6 +97,7 @@ export function WinnerAnnouncements({
               cardNo={w.card_no}
               tieSize={w.tie_size}
               size={size}
+              cheer={cheer}
             />
             {w.selection === 'tie_random' && <TieLabel w={w} />}
             {showCardButton && (

@@ -256,7 +256,7 @@ test('stuck-stage regression via UI: preset Natal, 2 players, auto-pause off →
     await page.getByLabel('Nome da sala').fill('Natal 2 jogadores')
     await expect(page.locator('[data-preset="natal"]')).toHaveAttribute('aria-pressed', 'true')
     await page.getByRole('switch', { name: 'Pausar quando alguém ganhar' }).click()
-    await expect(page.getByTestId('preset-current')).toHaveText('Vai ser jogado: Natal (padrão) (4 etapas)')
+    await expect(page.getByTestId('preset-current')).toHaveText('Vai ser jogado: Padrão (4 etapas)') // renamed 26/12 (id natal kept)
     const room = await submitCreateUI(page)
     const roomId = await roomIdOf(room.code)
     for (const n of ['Fábio', 'Gabi']) await rpc(await apiUser(), 'join_room', { p_code: room.code, p_name: n })

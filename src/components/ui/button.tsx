@@ -22,12 +22,12 @@ const buttonVariants = cva(
       size: {
         /** 44px — tamanho mínimo de toque. */
         default: 'h-11 px-5 text-base',
-        sm: 'h-10 px-4 text-sm',
+        sm: 'h-11 px-4 text-sm',
         lg: 'h-14 px-7 text-lg rounded-xl',
         /** Ação principal (ex.: "Sortear próximo número"). */
         xl: "h-16 px-8 text-xl rounded-2xl [&_svg:not([class*='size-'])]:size-7",
         icon: 'size-11',
-        'icon-sm': 'size-10',
+        'icon-sm': 'size-11',
       },
     },
     defaultVariants: { variant: 'default', size: 'default' },

@@ -264,3 +264,27 @@ opcional no servidor, obrigatório no cliente).
 ganhador anunciado, fanfarra maior para "Você ganhou!", toque curto ao marcar.
 Liga/desliga na tela (estado em memória, não persiste). TV pede um toque para
 liberar o áudio (política de autoplay).
+
+## 13. Extensão 26/12/2026 — temas por sala e revisão de navegação
+
+Migração `20261226000100_room_theme.sql`.
+
+**Tema da sala** (`rooms.theme`, `ThemeKey`): `classico` (neutro, padrão),
+`natal`, `ano_novo`, `pascoa`, `festa_junina`, `verao`, `inverno`, `aniversario`.
+- Faz parte do `RoomConfig` (`theme`, opcional no servidor → `classico`;
+  desconhecido → `invalid_config`), então muda junto com a configuração
+  (`create_room`, `update_room_config` — só no lobby).
+- Vem do banco em `get_room_state.room.theme` e em `get_room_by_code.theme`
+  (a tela de convite já mostra o tema antes de entrar). Nada de tema salvo no
+  navegador (§7.1).
+- Telas fora de uma sala (início, criar, recuperar) usam o visual neutro; na
+  criação, a prévia mostra o tema escolhido.
+- O tema muda cores (variáveis CSS), decoração e textos de ocasião (ex.: "Fim de
+  jogo! Feliz Natal!" só no tema Natal). Regras do jogo, sons e dados não mudam.
+- Identidade do app passa a ser neutra: **"Bingo"** (o tema dá a ocasião).
+
+**Navegação (CX):** toda tela fora do início tem um "voltar/cancelar" dentro do
+app (sem depender do botão do navegador); sair de um formulário com mudanças
+pede confirmação; sair de uma sala é explícito. A navegação usa o roteador
+(HashRouter) com destinos explícitos — nunca `history.back()` para um lugar
+indefinido.

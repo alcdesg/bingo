@@ -46,6 +46,17 @@ export type RpcErrorCode =
   | 'number_not_drawn'
 
 // ---------- RPC inputs ----------
+/** Room theme (look & feel + occasion texts). Stored in rooms.theme; default 'classico' (neutral). */
+export type ThemeKey =
+  | 'classico'
+  | 'natal'
+  | 'ano_novo'
+  | 'pascoa'
+  | 'festa_junina'
+  | 'verao'
+  | 'inverno'
+  | 'aniversario'
+
 export interface StageConfig {
   pattern_key: PatternKey
   /** Empty string → catalog default name. */
@@ -64,6 +75,8 @@ export interface RoomConfig {
   auto_pause_on_win: boolean
   /** true → each player taps the drawn numbers on their card; only marked cells count to win. */
   manual_marking: boolean
+  /** Optional on the server (missing → 'classico'); always sent by this client. */
+  theme: ThemeKey
   stages: StageConfig[] // 1..20
 }
 
@@ -80,6 +93,7 @@ export interface RoomLookup {
   code: string
   name: string
   status: RoomStatus
+  theme: ThemeKey
   accepting_players: boolean
   is_host: boolean
   is_player: boolean
@@ -143,6 +157,7 @@ export interface SnapshotRoom {
   allow_late_join: boolean
   auto_pause_on_win: boolean
   manual_marking: boolean
+  theme: ThemeKey
   current_stage_id: string | null
   last_draw_seq: number
   last_draw_number: number | null

@@ -163,6 +163,12 @@ npx supabase migration repair --status applied 20261224000100 20261224000200 202
 
 Novas mudanças de banco devem vir sempre como **novos** arquivos de migração.
 
+Aplicadas depois, pelo mesmo conector e com checksums idênticos ao banco local:
+`20261225000100_marking_stage_fix`, `20261225000200_manual_last_ball` (25/12) e
+`20261226000100_room_theme` (26/12 — 52 funções; functions `0a369127…`,
+columns `17e8f017…`, constraints `472b9d32…`, policies `3f79e4f7…`). Inclua
+essas versões no `migration repair --status applied` acima.
+
 ## 9. Configurar a URL do site no Supabase
 
 1. **Authentication → URL Configuration**.

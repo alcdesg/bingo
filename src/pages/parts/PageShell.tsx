@@ -1,19 +1,27 @@
 import type { ReactNode } from 'react'
-import { ArrowLeftIcon } from 'lucide-react'
-import { Link } from 'react-router-dom'
-import { Button } from '@/components/ui/button'
+import { HOME_TARGET } from '@/lib/nav'
 import { cn } from '@/lib/utils'
+import { ThemeRibbon } from '@/themes/ThemeRibbon'
+import { BackButton } from './BackButton'
 
-/** Tela simples com "← Voltar" + título e barra de ação fixa embaixo. */
+export interface BackSpec {
+  label: string
+  /** Destino direto (Link). */
+  to?: string
+  /** Ou: a tela decide (ex.: pedir confirmação antes de sair). */
+  onClick?: () => void
+}
+
+/** Tela simples: cabeçalho com "‹ voltar" + título, conteúdo e barra de ação fixa embaixo. */
 export function PageShell({
   title,
-  back = '/',
+  back = HOME_TARGET,
   children,
   footer,
   className,
 }: {
   title: string
-  back?: string | null
+  back?: BackSpec | null
   children: ReactNode
   footer?: ReactNode
   className?: string
@@ -21,15 +29,12 @@ export function PageShell({
   return (
     <div className="flex min-h-svh flex-col">
       <header className="sticky top-0 z-30 border-b bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur">
-        <div className="mx-auto flex max-w-2xl items-center gap-2 px-2 py-2">
-          {back !== null && (
-            <Button asChild variant="ghost" size="icon" aria-label="Voltar">
-              <Link to={back}>
-                <ArrowLeftIcon aria-hidden="true" />
-              </Link>
-            </Button>
-          )}
-          <h1 className="font-display text-xl font-extrabold">{title}</h1>
+        <ThemeRibbon />
+        <div className="mx-auto flex min-h-14 max-w-2xl items-center gap-1 px-3 py-1.5">
+          {back && <BackButton label={back.label} to={back.to} onClick={back.onClick} />}
+          <h1 className={'min-w-0 flex-1 pl-1 font-display text-xl leading-tight font-extrabold'}>
+            {title}
+          </h1>
         </div>
       </header>
       <main className={cn('mx-auto w-full max-w-2xl flex-1 px-4 py-4', className)}>{children}</main>

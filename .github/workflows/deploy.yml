@@ -149,7 +149,7 @@ jobs:
     timeout-minutes: 10
     env:
       PAGE_URL: ${{ needs.deploy.outputs.page_url }}
-      APP_TITLE: Bingo de Natal
+      APP_TITLE: "<title>Bingo</title>"
     steps:
       - name: Check page and main JS asset
         shell: bash

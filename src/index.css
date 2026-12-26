@@ -2,11 +2,13 @@
 @import "tw-animate-css";
 
 /*
- * Bingo de Natal — design tokens (Agente 01 UX/UI).
- * Paleta festiva e contida: verde-pinheiro (primária), vermelho-cranberry
- * (festiva), dourado (destaque/vitória) sobre fundo creme.
- * Todas as cores de texto sobre fundo têm contraste >= 4.5:1 (WCAG AA).
- * Colunas B I N G O com cor própria (texto branco >= 5.4:1), mas nunca como
+ * Bingo — design tokens (Agente 01 UX/UI).
+ * Os valores abaixo são o tema neutro "Clássico" (padrão, antes do JS e fora
+ * de uma sala). Cada tema (src/themes/themes.ts) redefine as mesmas variáveis
+ * em [data-theme="…"] — folha gerada em src/themes/css.ts. Contraste WCAG AA
+ * verificado por src/themes/themes.test.ts (que também confere que este
+ * bloco é igual ao tema Clássico).
+ * Colunas B I N G O com cor própria (texto branco >= 4.5:1), mas nunca como
  * único indicador: letras sempre visíveis.
  */
 
@@ -15,27 +17,27 @@
 :root {
   --radius: 0.875rem;
 
-  --background: #fbf7ef;
-  --foreground: #1c2621;
+  --background: #f6f7f9;
+  --foreground: #161a23;
   --card: #ffffff;
-  --card-foreground: #1c2621;
+  --card-foreground: #161a23;
   --popover: #ffffff;
-  --popover-foreground: #1c2621;
+  --popover-foreground: #161a23;
 
-  --primary: #1b5e3b; /* verde-pinheiro */
+  --primary: #4338ca;
   --primary-foreground: #ffffff;
-  --festive: #b3263e; /* cranberry */
+  --festive: #c0265e;
   --festive-foreground: #ffffff;
-  --gold: #e3b23c;
-  --gold-foreground: #3b2a00;
-  --gold-soft: #fbefc4;
+  --gold: #f0b429;
+  --gold-foreground: #3d2c00;
+  --gold-soft: #fdf3d0;
 
-  --secondary: #efe7d6;
-  --secondary-foreground: #1c2621;
-  --muted: #f1ebdd;
-  --muted-foreground: #5a6560;
-  --accent: #e6efe8;
-  --accent-foreground: #143f29;
+  --secondary: #eceef3;
+  --secondary-foreground: #161a23;
+  --muted: #eef0f4;
+  --muted-foreground: #545b69;
+  --accent: #eceafd;
+  --accent-foreground: #2e2790;
 
   --destructive: #b42318;
   --destructive-foreground: #ffffff;
@@ -44,9 +46,9 @@
   --warning: #a35400;
   --warning-foreground: #ffffff;
 
-  --border: #e3dacb;
-  --input: #d6cbb7;
-  --ring: #1b5e3b;
+  --border: #e2e5eb;
+  --input: #cdd2dc;
+  --ring: #4338ca;
 
   /* Colunas do bingo */
   --col-b: #1d5fb4;
@@ -54,6 +56,11 @@
   --col-n: #17734a;
   --col-g: #a35400;
   --col-o: #6d3fa6;
+
+  /* Decoração do tema (padrão de fundo sutil + faixa do cabeçalho) */
+  --theme-pattern: none;
+  --theme-ribbon: linear-gradient(90deg, var(--col-b) 0 20%, var(--col-i) 20% 40%, var(--col-n) 40% 60%, var(--col-g) 60% 80%, var(--col-o) 80%);
+  --theme-ribbon-height: 4px;
 }
 
 @theme inline {
@@ -164,6 +171,7 @@
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;
+    background-image: var(--theme-pattern);
     min-height: 100svh;
     margin: 0;
     -webkit-tap-highlight-color: transparent;
@@ -176,6 +184,18 @@
     outline: 3px solid var(--ring);
     outline-offset: 2px;
   }
+}
+
+/* Fundo do tema (cor + padrão sutil), para telas que cobrem o body (TV, prévia). */
+@utility theme-surface {
+  background-color: var(--background);
+  background-image: var(--theme-pattern);
+}
+
+/* Faixa decorativa do tema (topo dos cabeçalhos). */
+@utility theme-ribbon {
+  height: var(--theme-ribbon-height);
+  background: var(--theme-ribbon);
 }
 
 /* Utilitário: números tabulares para placares e cartelas. */
